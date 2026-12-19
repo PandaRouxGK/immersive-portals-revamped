@@ -38,6 +38,7 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
     private static final String SOUNDPHYSICS_MIXIN_PACKAGE = "qouteall.imm_ptl.core.compat.mixin.soundphysics.";
     private static final String LITEMATICA_MIXIN_PACKAGE = "qouteall.imm_ptl.core.compat.mixin.litematica.";
     private static final String SODIUM_MIXIN_PACKAGE = "qouteall.imm_ptl.core.compat.mixin.sodium.";
+    private static final String SABLE_MIXIN_PACKAGE = "qouteall.imm_ptl.core.compat.mixin.sable.";
     static final String IRIS_SUPPORTED = ">=1.11.0 <1.13.0";
     private static final String LEVEL_EXTRACTOR = "net/minecraft/client/renderer/extract/LevelExtractor";
     private static final String LEVEL_RENDERER_DESC = "Lnet/minecraft/client/renderer/LevelRenderer;";
@@ -157,6 +158,9 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixinClassName.startsWith(SODIUM_MIXIN_PACKAGE)) {
             return shouldApplySodiumMixin(targetClassName, mixinClassName);
+        }
+        if (mixinClassName.startsWith(SABLE_MIXIN_PACKAGE)) {
+            return EarlyPlatformCheck.isModLoaded("sable");
         }
 
         // optional integrations from the 26.3 fork by Kurokekkon

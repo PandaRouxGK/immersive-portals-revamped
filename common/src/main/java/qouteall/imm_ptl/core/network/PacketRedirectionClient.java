@@ -49,6 +49,13 @@ public class PacketRedirectionClient {
         ClientGamePacketListener handler,
         ClientboundCustomPayloadPacket wrapper
     ) {
+        // IPR M1: Sable ship packets for a portal-side world are applied directly to that client world.
+        Packet<?> rawPacket = packet;
+        if (rawPacket instanceof ClientboundCustomPayloadPacket custom
+            && qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.handleClientRedirected(dimensionIntId, custom)
+        ) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.packetProcessor().isSameThread()) {
             ResourceKey<Level> dimension = DimensionIntId.getClientMap()

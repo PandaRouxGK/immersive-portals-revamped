@@ -75,6 +75,11 @@ public class IPModEntryClient implements ClientModInitializer {
 
         IPModMainClient.init();
         
+        if (FabricLoader.getInstance().isModLoaded("sable")) {
+            net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client ->
+                qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.tickPortalSideWorlds());
+        }
+        
         initPortalRenderers();
         
         // multi-line text overlay (wand hints, command output), replaces MixinGui_Overlay

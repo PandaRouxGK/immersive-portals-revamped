@@ -1991,6 +1991,7 @@ public class PortalViewRenderer {
                     .invalidateTerrainGraph(destRenderer);
             }
             renderedViews++;
+            prepareFabricExtractionContext(destExtractor, deltaTracker);
             destExtractor.extract(deltaTracker, camera, partialTick);
 
             // Portal views must not consume/fire the player's spawn-chunk loading callback
@@ -2500,6 +2501,39 @@ public class PortalViewRenderer {
         }
         finally {
             byteBuffer.clear();
+        }
+    }
+
+    private static volatile java.lang.reflect.Method fabricPrepareExtractionContext;
+    private static volatile boolean fabricPrepareLookedUp;
+
+    /**
+     * Fabric API's rendering events (used by Create and others) read the extraction context prepared on the extractor.
+     * The main level extractor is prepared by Fabric's own LevelRenderer hook, portal-side extractors are not.
+     */
+    private static void prepareFabricExtractionContext(
+        net.minecraft.client.renderer.extract.LevelExtractor extractor,
+        net.minecraft.client.DeltaTracker deltaTracker
+    ) {
+        if (!fabricPrepareLookedUp) {
+            fabricPrepareLookedUp = true;
+            try {
+                fabricPrepareExtractionContext = extractor.getClass().getMethod(
+                    "fabric_prepareLevelExtractionContext", net.minecraft.client.DeltaTracker.class
+                );
+                fabricPrepareExtractionContext.setAccessible(true);
+            }
+            catch (Throwable ignored) {
+                fabricPrepareExtractionContext = null;
+            }
+        }
+        java.lang.reflect.Method method = fabricPrepareExtractionContext;
+        if (method != null) {
+            try {
+                method.invoke(extractor, deltaTracker);
+            }
+            catch (Throwable ignored) {
+            }
         }
     }
 }

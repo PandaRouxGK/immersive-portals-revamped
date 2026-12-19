@@ -24,7 +24,8 @@
     "voxy.MixinVoxyClientSessionEvents",
     "entityculling.MixinEntityCullingHelper",
     "entityculling.MixinEntityCullingBlockEntity",
-    "voicechat.MixinVoiceChatAudioChannel"
+    "voicechat.MixinVoiceChatAudioChannel",
+    "sable.MixinSableStartTrackingDedupe"
   ],
   "mixins": [
     "cardinal_comp.MixinCardinalCompComponentKey",

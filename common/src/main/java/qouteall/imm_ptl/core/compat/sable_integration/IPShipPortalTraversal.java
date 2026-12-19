@@ -17,6 +17,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -24,6 +25,7 @@ import org.joml.Quaterniond;
 import org.slf4j.Logger;
 import qouteall.imm_ptl.core.compat.IPPortalLookup;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.teleportation.ServerTeleportationManager;
 import qouteall.q_misc_util.my_util.DQuaternion;
 
 import java.util.ArrayList;
@@ -32,6 +34,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.UUID;
 
 /**
@@ -71,16 +75,22 @@ public final class IPShipPortalTraversal {
         LAST_MOVE_TICK.clear();
         SUPPRESSED_UNTIL_CLEAR.clear();
         LAST_HULL_CENTER.clear();
+        IPShipPortalSync.reset();
     }
 
     public static void tick(MinecraftServer server) {
         if (!sablePresent) {
             return;
         }
+        long tick = server.getTickCount();
+        try {
+            IPShipPortalSync.tick(server, tick);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] ship view sync failed: {}", e.toString());
+        }
         if (SubLevelPhysicsSystem.IN_PHYSICS_STEP) {
             return;
         }
-        long tick = server.getTickCount();
         if (tick % SCAN_INTERVAL_TICKS != 0L) {
             return;
         }
@@ -130,9 +140,12 @@ public final class IPShipPortalTraversal {
             return;
         }
 
+        List<Portal> tight = overlappingPortals(level, IPSableBridge.worldAabb(sub));
+        if (tight.isEmpty()) {
+            SUPPRESSED_UNTIL_CLEAR.remove(shipId);
+        }
         List<Portal> candidates = overlappingPortals(level, hull);
         if (candidates.isEmpty()) {
-            SUPPRESSED_UNTIL_CLEAR.remove(shipId);
             return;
         }
         if (SUPPRESSED_UNTIL_CLEAR.contains(shipId)) {
@@ -167,13 +180,118 @@ public final class IPShipPortalTraversal {
         LAST_MOVE_TICK.put(shipId, tick);
         SUPPRESSED_UNTIL_CLEAR.add(shipId);
         LAST_HULL_CENTER.remove(shipId);
+        try {
+            IPShipPortalSync.onShipLeftDimension(level.getServer(), shipId, level.dimension());
+        } catch (Throwable ignored) {
+        }
+        try {
+            moveAttachedEntities(level, destLevel, sub, portal);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
+        }
         IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation);
         if (moved == null) {
             LOGGER.warn("[IPShipPortal] move failed for ship {}", shipId);
         } else {
             LOGGER.info("[IPShipPortal] ship {} arrived in {} at {} (plot-space shift {})",
                 shipId, destLevel.dimension().identifier(), toVec3(moved.sub()), moved.shift());
+            try {
+                IPShipPortalSync.onShipArrived(destLevel, moved.sub());
+            } catch (Throwable ignored) {
+            }
         }
+    }
+
+    /**
+     * Moves entities standing on the ship (tracked sub-level) or riding a vehicle that is on the ship
+     * (including riders of those entities) to the destination level with the ship, keeping vehicle links.
+     */
+    private static void moveAttachedEntities(ServerLevel level, ServerLevel destLevel, ServerSubLevel sub, Portal portal) {
+        UUID shipId = sub.getUniqueId();
+        AABB hull = IPSableBridge.worldAabb(sub).inflate(0.5);
+        LinkedHashSet<Entity> toMove = new LinkedHashSet<>();
+        for (Entity e : level.getAllEntities()) {
+            if (e.isRemoved()) {
+                continue;
+            }
+            boolean onShip = hull.contains(e.position().add(0, 0.1, 0));
+            try {
+                dev.ryanhcode.sable.sublevel.SubLevel tracking = dev.ryanhcode.sable.Sable.HELPER.getTrackingSubLevel(e);
+                if (tracking != null && shipId.equals(tracking.getUniqueId())) {
+                    onShip = true;
+                }
+                dev.ryanhcode.sable.sublevel.SubLevel vehicleSub = dev.ryanhcode.sable.Sable.HELPER.getVehicleSubLevel(e);
+                if (vehicleSub != null && shipId.equals(vehicleSub.getUniqueId())) {
+                    onShip = true;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (!onShip) {
+                continue;
+            }
+            toMove.add(e);
+            Entity v = e.getVehicle();
+            while (v != null) {
+                toMove.add(v);
+                v = v.getVehicle();
+            }
+        }
+        if (toMove.isEmpty()) {
+            return;
+        }
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Entity e : new ArrayList<>(toMove)) {
+                if (e.isRemoved()) {
+                    continue;
+                }
+                for (Entity p : e.getPassengers()) {
+                    if (toMove.add(p)) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        java.util.IdentityHashMap<Entity, Entity> vehicleLinks = new IdentityHashMap<>();
+        for (Entity e : toMove) {
+            Entity v = e.getVehicle();
+            if (v != null && toMove.contains(v)) {
+                vehicleLinks.put(e, v);
+            }
+        }
+        for (Entity e : new ArrayList<>(toMove)) {
+            if (e.getVehicle() != null) {
+                e.stopRiding();
+            }
+        }
+        ServerTeleportationManager manager = ServerTeleportationManager.of(level.getServer());
+        IdentityHashMap<Entity, Entity> after = new IdentityHashMap<>();
+        for (Entity e : toMove) {
+            if (e.isRemoved()) {
+                continue;
+            }
+            Vec3 destEye = portal.transformPoint(e.getEyePosition());
+            try {
+                if (e instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    manager.teleportPlayer(sp, destLevel.dimension(), destEye);
+                    after.put(e, sp);
+                } else {
+                    Entity moved = manager.changeEntityDimension(e, destLevel.dimension(), destEye, true);
+                    after.put(e, moved != null ? moved : e);
+                }
+            } catch (Throwable ex) {
+                LOGGER.warn("[IPShipPortal] entity {} teleport with ship failed: {}", e.getType(), ex.toString());
+            }
+        }
+        for (java.util.Map.Entry<Entity, Entity> link : vehicleLinks.entrySet()) {
+            Entity child = after.get(link.getKey());
+            Entity vehicle = after.get(link.getValue());
+            if (child != null && vehicle != null && !child.isRemoved() && !vehicle.isRemoved()) {
+                child.startRiding(vehicle, true, false);
+            }
+        }
+        LOGGER.info("[IPShipPortal] moved {} entities with ship {}", toMove.size(), shipId);
     }
 
     private static List<Portal> overlappingPortals(ServerLevel level, AABB hull) {
