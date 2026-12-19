@@ -1,6 +1,7 @@
 package qouteall.imm_ptl.core.platform_specific;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
@@ -31,6 +32,14 @@ public class IPModEntry implements ModInitializer {
 
         IPModMain.init();
         RequiemCompat.init();
+
+        // IPR M1: one-step Sable ship crossing through portals (Sable optional).
+        boolean sablePresent = FabricLoader.getInstance().isModLoaded("sable");
+        qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.init(sablePresent);
+        if (sablePresent) {
+            ServerTickEvents.END_SERVER_TICK.register(server ->
+                qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.tick(server));
+        }
 
         if (FabricLoader.getInstance().isModLoaded("dimthread")) {
             O_O.isDimensionalThreadingPresent = true;
