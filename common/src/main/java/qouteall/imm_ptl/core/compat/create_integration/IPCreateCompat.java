@@ -77,6 +77,12 @@ public final class IPCreateCompat {
                 if (!(entity instanceof AbstractContraptionEntity contraption) || contraption.isRemoved()) {
                     continue;
                 }
+                // Create trains cross through their track graph portal edge and own their
+                // dimensional carriage entities/passengers; teleporting the carriage entity
+                // here would move it off the graph and interrupt navigation.
+                if (contraption instanceof com.simibubi.create.content.trains.entity.CarriageContraptionEntity) {
+                    continue;
+                }
                 if (contraption.getVehicle() instanceof AbstractContraptionEntity) {
                     continue;
                 }
