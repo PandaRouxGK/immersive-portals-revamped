@@ -19,6 +19,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.compat.CubismPortalMapping;
 import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.imm_ptl.core.portal.custom_portal_gen.form.PortalGenForm;
 import qouteall.q_misc_util.Helper;
@@ -166,6 +167,11 @@ public class CustomPortalGeneration {
         BlockPos from,
         ServerLevel fromWorld, ServerLevel toWorld
     ) {
+        BlockPos cubePosition = CubismPortalMapping.mapPosition(from, fromWorld, toWorld);
+        if (cubePosition != null) {
+            return cubePosition;
+        }
+        
         BlockPos newPosition = Helper.divide(Helper.scale(from, spaceRatioTo), spaceRatioFrom);
         
         boolean withinBounds = toWorld.getWorldBorder().isWithinBounds(newPosition);
