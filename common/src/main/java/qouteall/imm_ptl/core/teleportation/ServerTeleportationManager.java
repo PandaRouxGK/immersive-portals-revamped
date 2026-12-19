@@ -56,6 +56,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ServerTeleportationManager {
+    private boolean ip_earlyPositionPacket = false;
+
     private static final Logger LOGGER = LogUtils.getLogger();
 
     // rejected requests come from clients, so a client must not be able to flood the log
@@ -477,7 +479,23 @@ public class ServerTeleportationManager {
         ResourceKey<Level> dimensionTo,
         Vec3 newEyePos
     ) {
+        teleportPlayer(player, dimensionTo, newEyePos, false);
+    }
+    
+    /**
+     * @param earlyPositionPacket send the dimension position packet before the player is added to the
+     *                            destination level, so destination chunk packets (including Sable plot
+     *                            chunks) reach a client that already switched dimension.
+     */
+    public void teleportPlayer(
+        ServerPlayer player,
+        ResourceKey<Level> dimensionTo,
+        Vec3 newEyePos,
+        boolean earlyPositionPacket
+    ) {
         MinecraftServer server = player.level().getServer();
+        ip_earlyPositionPacket = earlyPositionPacket;
+        try {
         Profiler.get().push("portal_teleport");
         
         ServerLevel fromWorld = (ServerLevel) player.level();
@@ -493,8 +511,10 @@ public class ServerTeleportationManager {
         
         McHelper.adjustVehicle(player);
         
-        // reset the "authentic" player position as the current position
-        player.connection.resetPosition();
+        if (!earlyPositionPacket) {
+            // reset the "authentic" player position as the current position
+            player.connection.resetPosition();
+        }
         
         // a vanilla teleport that was sent before this crossing must not move the player afterwards
         ((IEServerPlayNetworkHandler) player.connection).ip_cancelPendingTeleport();
@@ -504,6 +524,9 @@ public class ServerTeleportationManager {
         );
         
         Profiler.get().pop();
+        } finally {
+            ip_earlyPositionPacket = false;
+        }
     }
     
     public void forceTeleportPlayer(
@@ -591,6 +614,13 @@ public class ServerTeleportationManager {
         McHelper.updateBoundingBox(player);
         
         player.setServerLevel(toWorld);
+        
+        if (ip_earlyPositionPacket) {
+            player.connection.teleport(
+                player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), player.getXRot()
+            );
+        }
         
         // adds the player
         toWorld.addDuringTeleport(player);

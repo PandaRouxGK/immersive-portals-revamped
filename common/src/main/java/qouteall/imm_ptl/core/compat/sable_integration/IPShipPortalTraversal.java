@@ -184,10 +184,21 @@ public final class IPShipPortalTraversal {
             IPShipPortalSync.onShipLeftDimension(level.getServer(), shipId, level.dimension());
         } catch (Throwable ignored) {
         }
+        AttachedEntities attached = null;
         try {
-            moveAttachedEntities(level, destLevel, sub, portal);
+            attached = collectAttachedEntities(level, sub);
         } catch (Throwable e) {
-            LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
+            LOGGER.warn("[IPShipPortal] collecting entities with ship {} failed: {}", shipId, e.toString());
+        }
+        if (attached != null) {
+            // Sable kicks plot entities during removeSubLevel; a player still riding one is
+            // dismounted with a teleport that sends an obsolete source-dimension position packet.
+            // Detach the ride links first, the remount happens after the dimension change.
+            for (Entity e : attached.toMove()) {
+                if (e instanceof net.minecraft.server.level.ServerPlayer sp && sp.getVehicle() != null) {
+                    ((qouteall.imm_ptl.core.ducks.IEEntity) sp).ip_removeVehicleSilently();
+                }
+            }
         }
         IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation);
         if (moved == null) {
@@ -195,6 +206,13 @@ public final class IPShipPortalTraversal {
         } else {
             LOGGER.info("[IPShipPortal] ship {} arrived in {} at {} (plot-space shift {})",
                 shipId, destLevel.dimension().identifier(), toVec3(moved.sub()), moved.shift());
+            if (attached != null) {
+                try {
+                    moveAttachedEntities(level, destLevel, portal, attached, moved.shift());
+                } catch (Throwable e) {
+                    LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
+                }
+            }
             try {
                 IPShipPortalSync.onShipArrived(destLevel, moved.sub());
             } catch (Throwable ignored) {
@@ -202,19 +220,30 @@ public final class IPShipPortalTraversal {
         }
     }
 
+    private record AttachedEntities(
+        LinkedHashSet<Entity> toMove,
+        IdentityHashMap<Entity, Entity> vehicleLinks,
+        IdentityHashMap<Entity, Boolean> plotResident,
+        IdentityHashMap<Entity, Vec3> plotPositions
+    ) {
+    }
+
     /**
-     * Moves entities standing on the ship (tracked sub-level) or riding a vehicle that is on the ship
-     * (including riders of those entities) to the destination level with the ship, keeping vehicle links.
+     * Collects entities standing on the ship (tracked sub-level), riding a vehicle on the ship,
+     * inside the hull box, or living in the ship's plot (e.g. Create SeatEntity on the deck),
+     * plus their vehicles and passengers. Called before the ship moves.
      */
-    private static void moveAttachedEntities(ServerLevel level, ServerLevel destLevel, ServerSubLevel sub, Portal portal) {
+    private static AttachedEntities collectAttachedEntities(ServerLevel level, ServerSubLevel sub) {
         UUID shipId = sub.getUniqueId();
         AABB hull = IPSableBridge.worldAabb(sub).inflate(0.5);
         LinkedHashSet<Entity> toMove = new LinkedHashSet<>();
+        IdentityHashMap<Entity, Boolean> plotResident = new IdentityHashMap<>();
         for (Entity e : level.getAllEntities()) {
-            if (e.isRemoved()) {
+            if (e.isRemoved() || e instanceof Portal) {
                 continue;
             }
             boolean onShip = hull.contains(e.position().add(0, 0.1, 0));
+            boolean inPlot = false;
             try {
                 dev.ryanhcode.sable.sublevel.SubLevel tracking = dev.ryanhcode.sable.Sable.HELPER.getTrackingSubLevel(e);
                 if (tracking != null && shipId.equals(tracking.getUniqueId())) {
@@ -224,12 +253,20 @@ public final class IPShipPortalTraversal {
                 if (vehicleSub != null && shipId.equals(vehicleSub.getUniqueId())) {
                     onShip = true;
                 }
+                dev.ryanhcode.sable.sublevel.SubLevel containing = dev.ryanhcode.sable.Sable.HELPER.getContaining(level, e.position());
+                if (containing != null && shipId.equals(containing.getUniqueId())) {
+                    onShip = true;
+                    inPlot = true;
+                }
             } catch (Throwable ignored) {
             }
             if (!onShip) {
                 continue;
             }
             toMove.add(e);
+            if (inPlot) {
+                plotResident.put(e, true);
+            }
             Entity v = e.getVehicle();
             while (v != null) {
                 toMove.add(v);
@@ -237,7 +274,7 @@ public final class IPShipPortalTraversal {
             }
         }
         if (toMove.isEmpty()) {
-            return;
+            return new AttachedEntities(toMove, new IdentityHashMap<>(), plotResident, new IdentityHashMap<>());
         }
         boolean changed = true;
         while (changed) {
@@ -253,28 +290,102 @@ public final class IPShipPortalTraversal {
                 }
             }
         }
-        java.util.IdentityHashMap<Entity, Entity> vehicleLinks = new IdentityHashMap<>();
+        // also mark plot-resident vehicles added through the vehicle chain
+        for (Entity e : toMove) {
+            if (plotResident.containsKey(e)) {
+                continue;
+            }
+            try {
+                dev.ryanhcode.sable.sublevel.SubLevel containing = dev.ryanhcode.sable.Sable.HELPER.getContaining(level, e.position());
+                if (containing != null && shipId.equals(containing.getUniqueId())) {
+                    plotResident.put(e, true);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        IdentityHashMap<Entity, Vec3> plotPositions = new IdentityHashMap<>();
+        for (Entity e : toMove) {
+            if (Boolean.TRUE.equals(plotResident.get(e))) {
+                plotPositions.put(e, e.position());
+            }
+        }
+        IdentityHashMap<Entity, Entity> vehicleLinks = new IdentityHashMap<>();
         for (Entity e : toMove) {
             Entity v = e.getVehicle();
             if (v != null && toMove.contains(v)) {
                 vehicleLinks.put(e, v);
             }
         }
+        return new AttachedEntities(toMove, vehicleLinks, plotResident, plotPositions);
+    }
+
+    private static void moveAttachedEntities(
+        ServerLevel level, ServerLevel destLevel, Portal portal,
+        AttachedEntities attached, net.minecraft.core.BlockPos plotShift
+    ) {
+        LinkedHashSet<Entity> toMove = attached.toMove();
+        IdentityHashMap<Entity, Entity> vehicleLinks = attached.vehicleLinks();
+        IdentityHashMap<Entity, Boolean> plotResident = attached.plotResident();
+        IdentityHashMap<Entity, Vec3> plotPositions = attached.plotPositions();
         for (Entity e : new ArrayList<>(toMove)) {
             if (e.getVehicle() != null) {
-                e.stopRiding();
+                if (e instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    // Sable's dismount placement teleports the player and sends a source-dimension
+                    // position packet that desyncs the portal crossing; detach the links only.
+                    ((qouteall.imm_ptl.core.ducks.IEEntity) sp).ip_removeVehicleSilently();
+                } else {
+                    e.stopRiding();
+                }
+            }
+        }
+        // Drop stale Sable tracking/plot transforms so the entity packets use the destination pose.
+        for (Entity e : toMove) {
+            if (Boolean.TRUE.equals(plotResident.get(e))) {
+                continue;
+            }
+            try {
+                ((dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension) e)
+                    .sable$setTrackingSubLevel(null);
+                ((dev.ryanhcode.sable.mixinterface.entity.entities_stick_sublevels.EntityStickExtension) e)
+                    .sable$setPlotPosition(null);
+            } catch (Throwable ignored) {
             }
         }
         ServerTeleportationManager manager = ServerTeleportationManager.of(level.getServer());
         IdentityHashMap<Entity, Entity> after = new IdentityHashMap<>();
-        for (Entity e : toMove) {
-            if (e.isRemoved()) {
+        // Plot-resident vehicles (e.g. Create SeatEntity) first, then world-space entities and players.
+        List<Entity> ordered = new ArrayList<>(toMove);
+        ordered.sort((a, b) -> Boolean.compare(
+            Boolean.TRUE.equals(plotResident.get(b)), Boolean.TRUE.equals(plotResident.get(a))
+        ));
+        for (Entity e : ordered) {
+            boolean plot = Boolean.TRUE.equals(plotResident.get(e));
+            if (e.isRemoved() && !plot) {
+                continue;
+            }
+            if (plot) {
+                // Sable kicks plot entities out of the sub-level while moving it (and a Create
+                // SeatEntity discards itself once it has no passenger): spawn a fresh copy in
+                // the destination plot at the shifted plot position.
+                Vec3 base = plotPositions.getOrDefault(e, e.position());
+                Vec3 pos = base.add(plotShift.getX(), plotShift.getY(), plotShift.getZ());
+                Entity fresh = e.getType().create(destLevel, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                if (fresh != null) {
+                    fresh.snapTo(pos.x, pos.y, pos.z, e.getYRot(), e.getXRot());
+                    fresh.setYHeadRot(e.getYHeadRot());
+                    destLevel.addFreshEntity(fresh);
+                    after.put(e, fresh);
+                    LOGGER.info("[IPShipPortal] respawned plot entity {} at {}", e.getType(), pos);
+                }
+                if (!e.isRemoved()) {
+                    e.remove(Entity.RemovalReason.DISCARDED);
+                }
                 continue;
             }
             Vec3 destEye = portal.transformPoint(e.getEyePosition());
             try {
                 if (e instanceof net.minecraft.server.level.ServerPlayer sp) {
-                    manager.teleportPlayer(sp, destLevel.dimension(), destEye);
+                    manager.teleportPlayer(sp, destLevel.dimension(), destEye, true);
                     after.put(e, sp);
                 } else {
                     Entity moved = manager.changeEntityDimension(e, destLevel.dimension(), destEye, true);
@@ -284,14 +395,24 @@ public final class IPShipPortalTraversal {
                 LOGGER.warn("[IPShipPortal] entity {} teleport with ship failed: {}", e.getType(), ex.toString());
             }
         }
+        // Remount right away so seat vehicles (Create SeatEntity discards itself without a
+        // passenger) stay alive; the client re-processes a passenger packet that arrives early.
         for (java.util.Map.Entry<Entity, Entity> link : vehicleLinks.entrySet()) {
             Entity child = after.get(link.getKey());
             Entity vehicle = after.get(link.getValue());
-            if (child != null && vehicle != null && !child.isRemoved() && !vehicle.isRemoved()) {
-                child.startRiding(vehicle, true, false);
+            if (child != null && vehicle != null && !child.isRemoved() && !vehicle.isRemoved()
+                && child.level() == destLevel && vehicle.level() == destLevel) {
+                if (child instanceof net.minecraft.server.level.ServerPlayer sp) {
+                    ((qouteall.imm_ptl.core.ducks.IEServerPlayerEntity) sp)
+                        .ip_startRidingWithoutTeleportRequest(vehicle);
+                } else {
+                    child.startRiding(vehicle, true, false);
+                }
+                LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
             }
         }
-        LOGGER.info("[IPShipPortal] moved {} entities with ship {}", toMove.size(), shipId);
+        LOGGER.info("[IPShipPortal] moved {} entities with ship ({})",
+            toMove.size(), plotResident.size() + " plot-resident");
     }
 
     private static List<Portal> overlappingPortals(ServerLevel level, AABB hull) {

@@ -9,6 +9,8 @@ import qouteall.imm_ptl.core.collision.PortalCollisionHandler;
 import qouteall.imm_ptl.core.portal.Portal;
 
 public interface IEEntity {
+    void ip_removeVehicleSilently();
+
     void ip_notifyCollidingWithPortal(Entity portal);
     
     @Nullable

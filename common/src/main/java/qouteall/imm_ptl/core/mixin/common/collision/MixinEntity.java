@@ -14,6 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -43,6 +44,30 @@ public abstract class MixinEntity implements IEEntity, ImmPtlEntityExtension {
     
     @Shadow
     private Level level;
+    
+    @Accessor("vehicle")
+    public abstract void ip$setVehicleField(@Nullable Entity e);
+    
+    @Accessor("passengers")
+    public abstract com.google.common.collect.ImmutableList<Entity> ip$getPassengersField();
+    
+    @Accessor("passengers")
+    public abstract void ip$setPassengersField(com.google.common.collect.ImmutableList<Entity> list);
+    
+    @Override
+    public void ip_removeVehicleSilently() {
+        Entity self = (Entity) (Object) this;
+        Entity old = self.getVehicle();
+        if (old != null) {
+            ip$setVehicleField(null);
+            MixinEntity oldMixin = (MixinEntity) (Object) old;
+            oldMixin.ip$setPassengersField(
+                oldMixin.ip$getPassengersField().stream()
+                    .filter(x -> x != self)
+                    .collect(com.google.common.collect.ImmutableList.toImmutableList())
+            );
+        }
+    }
     
     @Shadow
     protected abstract Vec3 collide(Vec3 vec3d_1);
