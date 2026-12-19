@@ -39,6 +39,11 @@ dependencies {
     compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
     localRuntime "com.terraformersmc:modmenu:${project.modmenu_version}"
 
+    // Local Fabric 26.4.1 ports used by the IPR additions (compile only, jars-26.4).
+    // Voxy is excluded on purpose; DH is deferred.
+    compileOnly fileTree(dir: '../../jars-26.4', include: [
+        'sable-fabric-*.jar', 'create-fabric-*.jar', 'aeronautics-bundle-*.jar', 'veil-fabric-*.jar'
+    ])
     compileOnly "${project.sodium_fabric_path}"
     compileOnly "${project.iris_fabric_path}"
 
