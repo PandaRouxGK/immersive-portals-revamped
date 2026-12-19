@@ -28,6 +28,7 @@ import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.AbortableIterationConsumer;
+import net.minecraft.util.Continuation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -57,6 +58,7 @@ import qouteall.imm_ptl.core.mc_utils.ServerTaskList;
 import qouteall.imm_ptl.core.miscellaneous.IPVanillaCopy;
 import qouteall.imm_ptl.core.mixin.common.mc_util.IELevelEntityGetterAdapter;
 import qouteall.imm_ptl.core.platform_specific.O_O;
+import qouteall.imm_ptl.core.compat.sable_integration.McHelperPatchHelper;
 import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.MiscHelper;
@@ -550,10 +552,17 @@ public class McHelper {
         Validate.isTrue(chunkXEnd - chunkXStart < 1000, "range too big");
         Validate.isTrue(chunkZEnd - chunkZStart < 1000, "range too big");
         
+        entityLookup = McHelperPatchHelper.unwrapGetter(entityLookup);
         EntityTypeTest<Entity, T> typeFilter = EntityTypeTest.forClass(entityClass);
         
+        if (!(entityLookup instanceof IELevelEntityGetterAdapter adapter)) {
+            return traverseForeignGetter(
+                typeFilter, entityLookup,
+                chunkXStart, chunkXEnd, chunkYStart, chunkYEnd, chunkZStart, chunkZEnd, function
+            );
+        }
         EntitySectionStorage<Entity> cache =
-            (EntitySectionStorage<Entity>) ((IELevelEntityGetterAdapter) entityLookup).getCache();
+            (EntitySectionStorage<Entity>) adapter.getCache();
         
         return ((IESectionedEntityCache<Entity>) cache).ip_traverseSectionInBox(
             chunkXStart, chunkXEnd,
@@ -565,6 +574,31 @@ public class McHelper {
                 );
             }
         );
+    }
+    
+    private static <T extends Entity, R> R traverseForeignGetter(
+        EntityTypeTest<Entity, T> typeFilter, LevelEntityGetter<Entity> entityLookup,
+        int chunkXStart, int chunkXEnd,
+        int chunkYStart, int chunkYEnd,
+        int chunkZStart, int chunkZEnd,
+        Function<T, R> function
+    ) {
+        AABB box = new AABB(
+            chunkXStart * 16.0, chunkYStart * 16.0, chunkZStart * 16.0,
+            (chunkXEnd + 1) * 16.0, (chunkYEnd + 1) * 16.0, (chunkZEnd + 1) * 16.0
+        );
+        Object[] result = new Object[1];
+        entityLookup.get(typeFilter, box, entity -> {
+            R r = function.apply(entity);
+            if (r != null) {
+                result[0] = r;
+                return Continuation.ABORT;
+            }
+            return Continuation.CONTINUE;
+        });
+        @SuppressWarnings("unchecked")
+        R r = (R) result[0];
+        return r;
     }
     
     public static <E extends Entity, R> R traverseEntitiesByBox(

@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 import qouteall.imm_ptl.core.ducks.IEEntity;
 
 @SuppressWarnings("resource")
-@Mixin(Player.class)
+@Mixin(value = Player.class, priority = 900)
 public abstract class MixinPlayer_Collision {
     
     /**
