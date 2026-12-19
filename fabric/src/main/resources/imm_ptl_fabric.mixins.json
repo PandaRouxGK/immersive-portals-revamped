@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "qouteall.imm_ptl.core.platform_specific.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [],
+  "client": [
+    "client.MixinFabricClientPlayNetworkAddon"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "qouteall.imm_ptl.core.compat.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "qouteall.imm_ptl.core.compat.IPCompatMixinPlugin",
+  "client": [
+    "iris.MixinIrisPipelineManager",
+    "iris.MixinIrisRenderingPipeline",
+    "iris.MixinIrisLevelExtractor",
+    "iris.MixinIrisCommonUniforms",
+    "iris.MixinIrisShaderCreator",
+    "iris.MixinIrisHandRenderer",
+    "euphoria.MixinEuphoriaDimensionShaderRefresh",
+    "fwa.MixinFancyWorldAnimationsClient",
+    "litematica.MixinLitematicaLevelRenderer",
+    "litematica.MixinLitematicaRenderer",
+    "sodium.MixinSodiumWorldRenderer",
+    "sodium.MixinSodiumLevelExtractor",
+    "soundphysics.MixinSoundPhysicsLevelAccessUtils",
+    "voxy.MixinVoxyRenderSystem",
+    "voxy.MixinVoxyIrisPipelineData",
+    "voxy.MixinVoxyLevelRenderer",
+    "voxy.MixinVoxyClientSessionEvents",
+    "entityculling.MixinEntityCullingHelper",
+    "entityculling.MixinEntityCullingBlockEntity",
+    "voicechat.MixinVoiceChatAudioChannel"
+  ],
+  "mixins": [
+    "cardinal_comp.MixinCardinalCompComponentKey",
+    "polymer.MixinPolymerImmersivePortalsUtils",
+    "polymer.MixinPolymerCoreImmersivePortalsUtils"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

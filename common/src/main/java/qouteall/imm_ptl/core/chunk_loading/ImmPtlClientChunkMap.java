@@ -1,0 +1,449 @@
+package qouteall.imm_ptl.core.chunk_loading;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientChunkCache;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import org.apache.commons.lang3.Validate;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import qouteall.imm_ptl.core.CHelper;
+import qouteall.imm_ptl.core.ClientWorldLoader;
+import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.compat.sodium_compatibility.SodiumInterface;
+import qouteall.imm_ptl.core.ducks.IEMinecraftClient;
+import qouteall.imm_ptl.core.miscellaneous.IPVanillaCopy;
+import qouteall.imm_ptl.core.platform_specific.O_O;
+import qouteall.q_misc_util.my_util.SignalArged;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * Vanilla use a 2D array to store the chunk references on client and cannot store the chunks that are far from player.
+ * This use map to store the chunk references, to eliminate such limitation.
+ * (Two maps, one for main thread and one for other threads)
+ */
+@IPVanillaCopy
+public class ImmPtlClientChunkMap extends ClientChunkCache {
+    private static final Logger LOGGER = LogManager.getLogger();
+    
+    // the most chunk accesses are from the main thread,
+    // so we use two maps to reduce synchronization.
+    // the main thread accesses this map, without synchronization
+    protected final Long2ObjectOpenHashMap<LevelChunk> chunkMapForMainThread =
+        new Long2ObjectOpenHashMap<>();
+    // other threads read this map, with synchronization
+    protected final Long2ObjectOpenHashMap<LevelChunk> chunkMapForOtherThreads =
+        new Long2ObjectOpenHashMap<>();
+    
+    public final Thread mainThread;
+    
+    // MC 26.2 vanilla LevelExtractor/SectionOcclusionGraph double-buffered chunk & empty-section
+    // tracking sets (replaces ClientChunkCache.storage's tracking arrays since storage is unused).
+    private final UpdateTrackingBuffers updateTrackingBuffers = new UpdateTrackingBuffers();
+    
+    public static final SignalArged<LevelChunk> clientChunkLoadSignal = new SignalArged<>();
+    public static final SignalArged<LevelChunk> clientChunkUnloadSignal = new SignalArged<>();
+    
+    public ImmPtlClientChunkMap(ClientLevel clientWorld, int loadDistance) {
+        super(clientWorld, 1);
+        // the chunk array is unused. make it small by passing 1 as load distance to super constructor
+        
+        mainThread = ((IEMinecraftClient) Minecraft.getInstance()).ip_getRunningThread();
+    }
+    
+    @Override
+    public void drop(ChunkPos chunkPos) {
+        Validate.isTrue(Thread.currentThread() == mainThread);
+        
+//        LOGGER.info("unload {} {}", level, chunkPos);
+        
+        LevelChunk chunk = chunkMapForMainThread.get(chunkPos.pack());
+        if (chunk != null) {
+            modifyChunkMap(chunkMap -> {
+                chunkMap.remove(chunkPos.pack());
+            });
+            updateTrackingBuffers.onChunkRemoved(chunk);
+            
+            O_O.postClientChunkUnloadEvent(chunk);
+            this.level.unload(chunk);
+            SodiumInterface.invoker.onClientChunkUnloaded(level, chunkPos.x(), chunkPos.z());
+            clientChunkUnloadSignal.emit(chunk);
+        }
+    }
+    
+    public <T> T readChunkMap(Function<Long2ObjectOpenHashMap<LevelChunk>, T> func) {
+        if (Thread.currentThread() == mainThread) {
+            return func.apply(chunkMapForMainThread);
+        }
+        else {
+            synchronized (chunkMapForOtherThreads) {
+                return func.apply(chunkMapForOtherThreads);
+            }
+        }
+    }
+    
+    public void modifyChunkMap(Consumer<Long2ObjectOpenHashMap<LevelChunk>> func) {
+        Validate.isTrue(Thread.currentThread() == mainThread);
+        func.accept(chunkMapForMainThread);
+        synchronized (chunkMapForOtherThreads) {
+            func.accept(chunkMapForOtherThreads);
+        }
+    }
+    
+    @Override
+    public LevelChunk getChunk(int x, int z, ChunkStatus chunkStatus, boolean create) {
+        return readChunkMap(chunkMap -> {
+            LevelChunk chunk = chunkMap.get(ChunkPos.pack(x, z));
+            if (chunk != null) {
+                return chunk;
+            }
+            
+            return create ? this.emptyChunk : null;
+        });
+    }
+    
+    /**
+     * Overrides Voxy's {@code ICheekyClientChunkCache#voxy$cheekyGetChunk(int, int)} mixed into
+     * {@link ClientChunkCache}, since {@code ImmPtlClientChunkMap} does not populate vanilla's
+     * {@code ClientChunkCache.storage} array. Harmless when Voxy is absent.
+     */
+    public LevelChunk voxy$cheekyGetChunk(int x, int z) {
+        return readChunkMap(chunkMap -> chunkMap.get(ChunkPos.pack(x, z)));
+    }
+    
+    public boolean isChunkLoaded(int x, int z) {
+        return readChunkMap(chunkMap -> {
+            return chunkMap.containsKey(ChunkPos.pack(x, z));
+        });
+    }
+    
+    @Override
+    public void replaceBiomes(int x, int z, FriendlyByteBuf friendlyByteBuf) {
+        Validate.isTrue(Thread.currentThread() == mainThread);
+        
+        long chunkPosLong = ChunkPos.pack(x, z);
+        
+        LevelChunk worldChunk = chunkMapForMainThread.get(chunkPosLong);
+        ChunkPos chunkPos = new ChunkPos(x, z);
+        if (worldChunk == null) {
+            LOGGER.error("Trying to replace biomes for missing chunk {} {}", x, z);
+        }
+        else {
+            worldChunk.replaceBiomes(friendlyByteBuf);
+        }
+    }
+    
+    @Override
+    public LevelChunk replaceWithPacketData(
+        int x, int z,
+        ClientboundLevelChunkPacketData packetData
+    ) {
+        Validate.isTrue(Thread.currentThread() == mainThread);
+        
+        long chunkPosLong = ChunkPos.pack(x, z);
+        LevelChunk worldChunk = chunkMapForMainThread.get(chunkPosLong);
+        if (worldChunk == null) {
+            worldChunk = new LevelChunk(this.level, new ChunkPos(x, z));
+            loadChunkDataFromPacket(x, z, packetData, worldChunk);
+            
+            LevelChunk worldChunkToPut = worldChunk; // lambda can only capture effectively final variables
+            modifyChunkMap(chunkMap -> {
+                chunkMap.put(chunkPosLong, worldChunkToPut);
+            });
+            updateTrackingBuffers.onChunkAdded(worldChunk);
+        }
+        else {
+            loadChunkDataFromPacket(x, z, packetData, worldChunk);
+            updateTrackingBuffers.refreshEmptySections(worldChunk);
+        }
+        
+        this.level.onChunkLoaded(new ChunkPos(x, z));
+        O_O.postClientChunkLoadEvent(worldChunk);
+        SodiumInterface.invoker.onClientChunkLoaded(level, x, z);
+        clientChunkLoadSignal.emit(worldChunk);
+        
+//        LOGGER.info("load {} {} {}", level, x, z);
+        
+        return worldChunk;
+    }
+    
+    /**
+     * {@link net.minecraft.core.IdMap#byIdOrThrow(int)}
+     * {@link net.minecraft.world.level.chunk.LinearPalette#read(FriendlyByteBuf)}
+     */
+    private void loadChunkDataFromPacket(
+        int x,
+        int z,
+        ClientboundLevelChunkPacketData packetData,
+        LevelChunk worldChunk
+    ) {
+        try {
+            worldChunk.replaceWithPacketData(x, z, packetData);
+        }
+        catch (Exception e) {
+            LOGGER.error(
+                "Error deserializing chunk packet {} {}",
+                worldChunk.getLevel().dimension().identifier(),
+                worldChunk.getPos(),
+                e
+            );
+            CHelper.printChat(
+                Component
+                    .literal("Failed to deserialize chunk packet. %s %s %s".formatted(
+                        worldChunk.getLevel().dimension().identifier(),
+                        worldChunk.getPos().x(), worldChunk.getPos().z()
+                    ))
+                    .append(Component.literal(" Report issue:"))
+                    .append(McHelper.getLinkText(O_O.getIssueLink()))
+                    .withStyle(ChatFormatting.RED)
+            );
+            
+            throw new RuntimeException(e);
+        }
+    }
+    
+    public List<LevelChunk> getCopiedChunkList() {
+        return readChunkMap((chunkMap) -> {
+            return Arrays.asList(chunkMap.values().toArray(new LevelChunk[0]));
+        });
+    }
+    
+    @Override
+    public void updateViewCenter(int x, int z) {
+        // do nothing
+    }
+    
+    @Override
+    public void updateViewRadius(int r) {
+        // do nothing
+    }
+    
+    @Override
+    public String gatherStats() {
+        return "Client Chunks (ImmPtl) " + getLoadedChunksCount();
+    }
+    
+    @Override
+    public int getLoadedChunksCount() {
+        return readChunkMap(chunkMap -> {
+            return chunkMap.size();
+        });
+    }
+    
+    @Override
+    public void onLightUpdate(LightLayer lightType, SectionPos chunkSectionPos) {
+        // vanilla uses Minecraft.levelExtractor, which belongs to the player's dimension: use this level's extractor
+        net.minecraft.client.renderer.extract.LevelExtractor extractor =
+            qouteall.imm_ptl.core.ClientWorldLoader.WORLD_EXTRACTOR_MAP.get(this.level.dimension());
+        if (extractor == null && Minecraft.getInstance().level == this.level) {
+            extractor = Minecraft.getInstance().levelExtractor;
+        }
+        if (extractor != null) {
+            extractor.setSectionDirty(chunkSectionPos.x(), chunkSectionPos.y(), chunkSectionPos.z());
+        }
+    }
+
+    @Override
+    public LongOpenHashSet addedEmptySections() {
+        return updateTrackingBuffers.addedEmptySections();
+    }
+
+    @Override
+    public LongOpenHashSet removedEmptySections() {
+        return updateTrackingBuffers.removedEmptySections();
+    }
+
+    @Override
+    public LongOpenHashSet addedLoadedChunks() {
+        return updateTrackingBuffers.addedLoadedChunks();
+    }
+
+    @Override
+    public LongOpenHashSet removedLoadedChunks() {
+        return updateTrackingBuffers.removedLoadedChunks();
+    }
+
+    @Override
+    public void flipUpdateTrackingSets() {
+        updateTrackingBuffers.flip();
+    }
+
+    @Override
+    public void onSectionEmptinessChanged(int sectionX, int sectionY, int sectionZ, boolean isEmpty) {
+        if (!isChunkLoaded(sectionX, sectionZ)) {
+            return;
+        }
+        updateTrackingBuffers.onSectionEmptinessChanged(sectionX, sectionY, sectionZ, isEmpty);
+    }
+
+    /**
+     * Pure double-buffered chunk &amp; empty-section update tracker matching MC 26.2
+     * {@code ClientChunkCache$Storage}'s update sets consumed by vanilla {@code LevelExtractor}
+     * and {@code SectionOcclusionGraph}.
+     * <p>
+     * Keeping opposite add/remove sets mutually exclusive within a single frame ensures that if a
+     * chunk or section toggles state twice before {@link #flip()}, {@code SectionOcclusionGraph}
+     * (which applies {@code addAll} followed by {@code removeAll}) always converges to the final
+     * state.
+     */
+    static final class UpdateTrackingBuffers {
+        private static final int BUFFER_COUNT = 2;
+
+        private final LongOpenHashSet[] addedEmptySections = new LongOpenHashSet[BUFFER_COUNT];
+        private final LongOpenHashSet[] removedEmptySections = new LongOpenHashSet[BUFFER_COUNT];
+        private final LongOpenHashSet[] addedLoadedChunks = new LongOpenHashSet[BUFFER_COUNT];
+        private final LongOpenHashSet[] removedLoadedChunks = new LongOpenHashSet[BUFFER_COUNT];
+        private int updatingSetsIndex = 0;
+
+        UpdateTrackingBuffers() {
+            for (int i = 0; i < BUFFER_COUNT; i++) {
+                addedEmptySections[i] = new LongOpenHashSet();
+                removedEmptySections[i] = new LongOpenHashSet();
+                addedLoadedChunks[i] = new LongOpenHashSet();
+                removedLoadedChunks[i] = new LongOpenHashSet();
+            }
+        }
+
+        LongOpenHashSet addedEmptySections() {
+            return addedEmptySections[updatingSetsIndex];
+        }
+
+        LongOpenHashSet removedEmptySections() {
+            return removedEmptySections[updatingSetsIndex];
+        }
+
+        LongOpenHashSet addedLoadedChunks() {
+            return addedLoadedChunks[updatingSetsIndex];
+        }
+
+        LongOpenHashSet removedLoadedChunks() {
+            return removedLoadedChunks[updatingSetsIndex];
+        }
+
+        void flip() {
+            updatingSetsIndex = (updatingSetsIndex + 1) % BUFFER_COUNT;
+            addedEmptySections[updatingSetsIndex].clear();
+            removedEmptySections[updatingSetsIndex].clear();
+            addedLoadedChunks[updatingSetsIndex].clear();
+            removedLoadedChunks[updatingSetsIndex].clear();
+        }
+
+        void onChunkAdded(LevelChunk chunk) {
+            ChunkPos pos = chunk.getPos();
+            LevelChunkSection[] sections = chunk.getSections();
+            int idx = updatingSetsIndex;
+            long chunkLong = pos.pack();
+            addedLoadedChunks[idx].add(chunkLong);
+            removedLoadedChunks[idx].remove(chunkLong);
+            for (int i = 0; i < sections.length; i++) {
+                if (sections[i].hasOnlyAir()) {
+                    long secLong = SectionPos.asLong(pos.x(), chunk.getSectionYFromSectionIndex(i), pos.z());
+                    addedEmptySections[idx].add(secLong);
+                    removedEmptySections[idx].remove(secLong);
+                }
+            }
+        }
+
+        void onChunkAdded(int chunkX, int chunkZ, int minSectionY, boolean[] sectionHasOnlyAir) {
+            int idx = updatingSetsIndex;
+            long chunkLong = ChunkPos.pack(chunkX, chunkZ);
+            addedLoadedChunks[idx].add(chunkLong);
+            removedLoadedChunks[idx].remove(chunkLong);
+            for (int i = 0; i < sectionHasOnlyAir.length; i++) {
+                if (sectionHasOnlyAir[i]) {
+                    long secLong = SectionPos.asLong(chunkX, minSectionY + i, chunkZ);
+                    addedEmptySections[idx].add(secLong);
+                    removedEmptySections[idx].remove(secLong);
+                }
+            }
+        }
+
+        void refreshEmptySections(LevelChunk chunk) {
+            ChunkPos pos = chunk.getPos();
+            LevelChunkSection[] sections = chunk.getSections();
+            int idx = updatingSetsIndex;
+            for (int i = 0; i < sections.length; i++) {
+                long secLong = SectionPos.asLong(pos.x(), chunk.getSectionYFromSectionIndex(i), pos.z());
+                if (sections[i].hasOnlyAir()) {
+                    addedEmptySections[idx].add(secLong);
+                    removedEmptySections[idx].remove(secLong);
+                }
+                else {
+                    removedEmptySections[idx].add(secLong);
+                    addedEmptySections[idx].remove(secLong);
+                }
+            }
+        }
+
+        void refreshEmptySections(int chunkX, int chunkZ, int minSectionY, boolean[] sectionHasOnlyAir) {
+            int idx = updatingSetsIndex;
+            for (int i = 0; i < sectionHasOnlyAir.length; i++) {
+                long secLong = SectionPos.asLong(chunkX, minSectionY + i, chunkZ);
+                if (sectionHasOnlyAir[i]) {
+                    addedEmptySections[idx].add(secLong);
+                    removedEmptySections[idx].remove(secLong);
+                }
+                else {
+                    removedEmptySections[idx].add(secLong);
+                    addedEmptySections[idx].remove(secLong);
+                }
+            }
+        }
+
+        void onChunkRemoved(LevelChunk chunk) {
+            ChunkPos pos = chunk.getPos();
+            LevelChunkSection[] sections = chunk.getSections();
+            int idx = updatingSetsIndex;
+            long chunkLong = pos.pack();
+            removedLoadedChunks[idx].add(chunkLong);
+            addedLoadedChunks[idx].remove(chunkLong);
+            for (int i = 0; i < sections.length; i++) {
+                long secLong = SectionPos.asLong(pos.x(), chunk.getSectionYFromSectionIndex(i), pos.z());
+                removedEmptySections[idx].add(secLong);
+                addedEmptySections[idx].remove(secLong);
+            }
+        }
+
+        void onChunkRemoved(int chunkX, int chunkZ, int minSectionY, int sectionCount) {
+            int idx = updatingSetsIndex;
+            long chunkLong = ChunkPos.pack(chunkX, chunkZ);
+            removedLoadedChunks[idx].add(chunkLong);
+            addedLoadedChunks[idx].remove(chunkLong);
+            for (int i = 0; i < sectionCount; i++) {
+                long secLong = SectionPos.asLong(chunkX, minSectionY + i, chunkZ);
+                removedEmptySections[idx].add(secLong);
+                addedEmptySections[idx].remove(secLong);
+            }
+        }
+
+        void onSectionEmptinessChanged(int sectionX, int sectionY, int sectionZ, boolean isEmpty) {
+            int idx = updatingSetsIndex;
+            long secLong = SectionPos.asLong(sectionX, sectionY, sectionZ);
+            if (isEmpty) {
+                addedEmptySections[idx].add(secLong);
+                removedEmptySections[idx].remove(secLong);
+            }
+            else {
+                removedEmptySections[idx].add(secLong);
+                addedEmptySections[idx].remove(secLong);
+            }
+        }
+    }
+    
+}
