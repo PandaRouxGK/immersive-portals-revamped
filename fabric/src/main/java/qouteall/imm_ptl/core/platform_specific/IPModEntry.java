@@ -41,6 +41,13 @@ public class IPModEntry implements ModInitializer {
                 qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.tick(server));
         }
 
+        // IPR M2: Create contraption crossing and train portal-track provider (Create optional).
+        if (FabricLoader.getInstance().isModLoaded("create")) {
+            qouteall.imm_ptl.core.compat.create_integration.IPCreateCompat.init();
+            ServerTickEvents.END_SERVER_TICK.register(
+                qouteall.imm_ptl.core.compat.create_integration.IPCreateCompat::tick);
+        }
+
         if (FabricLoader.getInstance().isModLoaded("dimthread")) {
             O_O.isDimensionalThreadingPresent = true;
             Helper.log("Dimensional Threading is present");
