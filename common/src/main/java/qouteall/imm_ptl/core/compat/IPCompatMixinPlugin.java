@@ -194,6 +194,10 @@ public class IPCompatMixinPlugin implements IMixinConfigPlugin {
             return EarlyPlatformCheck.isModLoaded("cardinal-components-base");
         }
 
+        if (mixinClassName.contains("MixinCarriage")) {
+            return EarlyPlatformCheck.isModLoaded("create");
+        }
+
         return false;
     }
 
