@@ -12,6 +12,9 @@ package qouteall.imm_ptl.core.compat.sable_integration;
 
 import com.mojang.logging.LogUtils;
 import dev.ryanhcode.sable.api.sublevel.ClientSubLevelContainer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.network.tcp.SableTCPPacket;
 import foundry.veil.api.network.handler.ClientPacketContext;
@@ -69,6 +72,63 @@ final class IPSablePortalSyncClient {
             appliedLogged = true;
             LOGGER.info("[IPShipPortal] client applies Sable ship data to portal-side world {}", dimension.identifier());
         }
+        return true;
+    }
+
+    /**
+     * Sable's plot chunk interception relies on ClientChunkCache.replaceWithPacketData, but ImmPtl's
+     * portal-side chunk map overrides that method, so redirected Sable plot chunks must be applied to
+     * the plot container here, the same way Sable's ClientChunkCache mixin does for the main level.
+     */
+    static net.minecraft.world.level.chunk.LevelChunk getPlotChunk(
+        net.minecraft.world.level.Level level, int x, int z
+    ) {
+        if (!(level instanceof ClientLevel clientLevel)) {
+            return null;
+        }
+        ClientSubLevelContainer container = SubLevelContainer.getContainer(clientLevel);
+        if (container == null || !container.inBounds(x, z)) {
+            return null;
+        }
+        return container.getChunk(new ChunkPos(x, z));
+    }
+
+    static boolean handlePlotChunk(int dimId, Packet<?> packet) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || !minecraft.isSameThread()) {
+            return false;
+        }
+        if (!(packet instanceof ClientboundLevelChunkWithLightPacket chunkPacket)) {
+            return false;
+        }
+        ResourceKey<Level> dimension = DimensionIntId.getClientMap().fromIntegerIdNullable(dimId);
+        if (dimension == null) {
+            return false;
+        }
+        ClientLevel world = ClientWorldLoader.getOptionalWorld(dimension);
+        if (world == null) {
+            return false;
+        }
+        ClientSubLevelContainer container = SubLevelContainer.getContainer(world);
+        if (container == null) {
+            return false;
+        }
+        int x = chunkPacket.x();
+        int z = chunkPacket.z();
+        if (!container.inBounds(x, z) || container.getPlot(x, z) == null) {
+            return false;
+        }
+        ChunkPos pos = new ChunkPos(x, z);
+        LevelChunk chunk = container.getChunk(pos);
+        if (chunk == null) {
+            chunk = new LevelChunk(world, pos);
+            chunk.replaceWithPacketData(x, z, chunkPacket.chunkData());
+            container.newPopulatedChunk(pos, chunk);
+        } else {
+            chunk.replaceWithPacketData(x, z, chunkPacket.chunkData());
+        }
+        world.onChunkLoaded(pos);
+        world.getLightEngine().setLightEnabled(pos, true);
         return true;
     }
 

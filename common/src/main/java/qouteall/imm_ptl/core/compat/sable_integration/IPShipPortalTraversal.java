@@ -443,6 +443,16 @@ public final class IPShipPortalTraversal {
         Portal best = null;
         double bestDot = 0.0;
         for (Portal portal : candidates) {
+            // Cross only once the hull center is behind the portal plane (distance < 0). While the
+            // center is still in front, the sub-level straddles the portal and the client renders
+            // the part behind the plane through the portal view.
+            if (portal.getDistanceToPlane(center) >= 0.0
+                || portal.getDistanceToPlane(previousCenter) < 0.0) {
+                // Needs to cross the plane from the front side to the back side. Already being
+                // behind the plane means the ship is on the destination side and is leaving the
+                // portal, not entering it.
+                continue;
+            }
             // The portal's content direction points from the source side into the destination.
             Vec3 into = portal.transformPoint(center).subtract(portal.getDestPos())
                 .subtract(center.subtract(portal.getOriginPos())).normalize();
@@ -455,6 +465,10 @@ public final class IPShipPortalTraversal {
         if (best == null) {
             // Moving into the portal plane: use the portal normal pointing to the source side.
             for (Portal portal : candidates) {
+                if (portal.getDistanceToPlane(center) >= 0.0
+                    || portal.getDistanceToPlane(previousCenter) < 0.0) {
+                    continue;
+                }
                 double side = portal.getNormal().scale(-1.0).dot(step);
                 if (side > 0.0) {
                     return portal;

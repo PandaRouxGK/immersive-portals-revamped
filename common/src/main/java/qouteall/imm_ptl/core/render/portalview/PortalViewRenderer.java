@@ -740,6 +740,14 @@ public class PortalViewRenderer {
 
     // views rendered this frame (waiting to be drawn into the main target)
     private static final List<PortalView> views = new ArrayList<>();
+
+    // Portal whose destination level is being extracted right now (null outside a portal view extract).
+    // Used by the Sable cross-portal sub-level terrain hook.
+    private static @org.jetbrains.annotations.Nullable Portal extractingPortal = null;
+
+    public static @org.jetbrains.annotations.Nullable Portal getExtractingPortal() {
+        return extractingPortal;
+    }
     private static final PortalViewIrisPolicy.TargetPool<TextureTarget> targetPool = new PortalViewIrisPolicy.TargetPool<>();
     private static final List<GpuBuffer> buffersToClose = new ArrayList<>();
     private static GpuSampler sampler;
@@ -1992,7 +2000,14 @@ public class PortalViewRenderer {
             }
             renderedViews++;
             prepareFabricExtractionContext(destExtractor, deltaTracker);
-            destExtractor.extract(deltaTracker, camera, partialTick);
+            Portal previousExtractingPortal = extractingPortal;
+            extractingPortal = parentPortal;
+            try {
+                destExtractor.extract(deltaTracker, camera, partialTick);
+            }
+            finally {
+                extractingPortal = previousExtractingPortal;
+            }
 
             // Portal views must not consume/fire the player's spawn-chunk loading callback
             gameRenderer.gameRenderState().levelRenderState.playerCompiledSectionCallback = null;

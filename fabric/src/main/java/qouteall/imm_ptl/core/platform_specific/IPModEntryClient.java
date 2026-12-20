@@ -78,6 +78,7 @@ public class IPModEntryClient implements ClientModInitializer {
         if (FabricLoader.getInstance().isModLoaded("sable")) {
             net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client ->
                 qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.tickPortalSideWorlds());
+            qouteall.imm_ptl.core.compat.sable_integration.IPSableCrossPortalRender.init();
         }
         
         initPortalRenderers();

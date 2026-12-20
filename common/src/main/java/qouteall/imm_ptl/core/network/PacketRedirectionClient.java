@@ -56,6 +56,13 @@ public class PacketRedirectionClient {
         ) {
             return;
         }
+        // Sable plot chunks are vanilla chunk packets: route them to the Sable plot container of the
+        // portal-side world instead of the portal-side chunk map.
+        if (rawPacket instanceof net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
+            && qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.handleClientPlotChunk(dimensionIntId, rawPacket)
+        ) {
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.packetProcessor().isSameThread()) {
             ResourceKey<Level> dimension = DimensionIntId.getClientMap()
