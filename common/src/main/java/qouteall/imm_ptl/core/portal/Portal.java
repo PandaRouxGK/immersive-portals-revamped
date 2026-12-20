@@ -33,6 +33,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -1004,6 +1005,14 @@ public class Portal extends Entity implements
     @Override
     public void move(MoverType type, Vec3 movement) {
         //portal cannot be moved
+    }
+    
+    @Override
+    public PushReaction getPistonPushReaction() {
+        // A portal is fixed in world space. Without this, Create's contraption collider
+        // treats portal entities as pushable entities and moves them with setPos when a
+        // train passes through, which breaks the portal pairing check after a return trip.
+        return PushReaction.IGNORE_ENTITY;
     }
     
     /**
