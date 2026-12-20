@@ -44,6 +44,8 @@ public final class IPCreateCompat {
     private static final double STILL_EPSILON = 0.05;
 
     private static final Map<UUID, Vec3> LAST_CONT_CENTER = new HashMap<>();
+    private static final Map<UUID, String> LAST_TRAIN_STATE = new HashMap<>();
+    private static final Map<UUID, Double> LAST_TRAIN_Z = new HashMap<>();
     private static final Set<UUID> CONT_SUPPRESSED_UNTIL_CLEAR = new HashSet<>();
     private static final Map<UUID, Long> CONT_LAST_MOVE_TICK = new HashMap<>();
 
@@ -80,7 +82,8 @@ public final class IPCreateCompat {
                 // Create trains cross through their track graph portal edge and own their
                 // dimensional carriage entities/passengers; teleporting the carriage entity
                 // here would move it off the graph and interrupt navigation.
-                if (contraption instanceof com.simibubi.create.content.trains.entity.CarriageContraptionEntity) {
+                if (contraption instanceof com.simibubi.create.content.trains.entity.CarriageContraptionEntity carriage) {
+                    logTrainPassengerState(level, carriage);
                     continue;
                 }
                 if (contraption.getVehicle() instanceof AbstractContraptionEntity) {
@@ -129,6 +132,31 @@ public final class IPCreateCompat {
                 LAST_CONT_CENTER.remove(uuid);
                 moveCreateContraption(level, destLevel, portal, contraption, cluster);
             }
+        }
+    }
+
+    private static void logTrainPassengerState(ServerLevel level, com.simibubi.create.content.trains.entity.CarriageContraptionEntity carriage) {
+        double z = carriage.getZ();
+        double lastZ = LAST_TRAIN_Z.getOrDefault(carriage.getUUID(), z);
+        boolean moving = Math.abs(z - lastZ) > 0.02;
+        LAST_TRAIN_Z.put(carriage.getUUID(), z);
+        List<String> passengers = new ArrayList<>();
+        if (carriage.getContraption() != null) {
+            for (Entity passenger : carriage.getPassengers()) {
+                Integer seat = carriage.getContraption().getSeatMapping().get(passenger.getUUID());
+                passengers.add(passenger.getName().getString() + "@" + seat);
+            }
+        }
+        passengers.sort(String::compareTo);
+        String state = level.dimension().identifier() + "|" + passengers + "|" + (moving ? "move" : "stop");
+        String previous = LAST_TRAIN_STATE.put(carriage.getUUID(), state);
+        if (!state.equals(previous)) {
+            LOGGER.info("[IPTrain] dim={} pos=({}, {}, {}) moving={} passengers={}",
+                level.dimension().identifier(),
+                Math.round(carriage.getX() * 100.0) / 100.0,
+                Math.round(carriage.getY() * 100.0) / 100.0,
+                Math.round(z * 100.0) / 100.0,
+                moving, passengers);
         }
     }
 
