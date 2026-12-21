@@ -74,6 +74,8 @@ public final class IPShipPortalTraversal {
     private static final Map<UUID, Set<UUID>> CARRIED_BY_SHIP = new HashMap<>();
     /** Short client-visible memory of carried entities (integrated server shares statics) so the portal does not mirror-teleport them. */
     private static final Map<UUID, Long> CARRIED_RECENT = new HashMap<>();
+    private record CameraCheck(net.minecraft.server.level.ServerPlayer player, long startTick) {}
+    private static final List<CameraCheck> CAMERA_CHECKS = new ArrayList<>();
     private static final Map<UUID, Hold> HOLDING = new HashMap<>();
     private static final Set<UUID> HOLD_DONE = new HashSet<>();
     private static final Set<MinecraftServer> JOURNAL_SCANNED =
@@ -119,6 +121,24 @@ public final class IPShipPortalTraversal {
             return;
         }
         long tick = server.getTickCount();
+        if (!CAMERA_CHECKS.isEmpty()) {
+            for (CameraCheck cc : new ArrayList<>(CAMERA_CHECKS)) {
+                long age = tick - cc.startTick();
+                if (age < 1) {
+                    continue;
+                }
+                if (cc.player().isRemoved()) {
+                    CAMERA_CHECKS.remove(cc);
+                    continue;
+                }
+                LOGGER.info("[IPShipPortal] server camera check +{} ticks: player {} pos {} yRot {} xRot {} dim {}",
+                    age, cc.player().getType(), cc.player().position(), cc.player().getYRot(), cc.player().getXRot(),
+                    cc.player().level().dimension().identifier());
+                if (age >= 3) {
+                    CAMERA_CHECKS.remove(cc);
+                }
+            }
+        }
         try {
             IPShipPortalSync.tick(server, tick);
         } catch (Throwable e) {
@@ -683,7 +703,7 @@ public final class IPShipPortalTraversal {
         IdentityHashMap<Entity, Entity> vehicleLinks = attached.vehicleLinks();
         IdentityHashMap<Entity, Boolean> plotResident = attached.plotResident();
         IdentityHashMap<Entity, Vec3> plotPositions = attached.plotPositions();
-        Set<Entity> vehiclesToSync = new java.util.HashSet<>();
+        Set<Entity> vehiclesToSync = new java.util.HashSet<>(vehicleLinks.values());
         for (Entity e : new ArrayList<>(toMove)) {
             if (e.getVehicle() != null) {
                 vehiclesToSync.add(e.getVehicle());
@@ -696,8 +716,9 @@ public final class IPShipPortalTraversal {
                 }
             }
         }
-        // Tell clients the old vehicle has no passengers, otherwise the destination add-entity
-        // packet for the recreated vehicle is ignored while the old client copy still has them.
+        // Tell clients the old vehicle has no passengers before any remove/add or dimension
+        // packet. Otherwise the client still thinks the player rides the old copy, and its own
+        // dimension change drags that copy and remounts the player on it at the stale source pose.
         for (Entity vehicle : vehiclesToSync) {
             if (!vehicle.isRemoved()) {
                 net.minecraft.network.protocol.game.ClientboundSetPassengersPacket packet =
@@ -705,6 +726,8 @@ public final class IPShipPortalTraversal {
                 for (net.minecraft.server.level.ServerPlayer p : level.players()) {
                     p.connection.send(packet);
                 }
+                LOGGER.info("[IPShipPortal] sent empty passenger packet for old vehicle {} (id {})",
+                    vehicle.getType(), vehicle.getId());
             }
         }
         // Drop stale Sable tracking/plot transforms so the entity packets use the destination pose.
@@ -724,9 +747,15 @@ public final class IPShipPortalTraversal {
         IdentityHashMap<Entity, Entity> after = new IdentityHashMap<>();
         // Plot-resident vehicles (e.g. Create SeatEntity) first, then world-space entities and players.
         List<Entity> ordered = new ArrayList<>(toMove);
-        ordered.sort((a, b) -> Boolean.compare(
-            Boolean.TRUE.equals(plotResident.get(b)), Boolean.TRUE.equals(plotResident.get(a))
-        ));
+        ordered.sort((a, b) -> {
+            int plot = Boolean.compare(
+                Boolean.TRUE.equals(plotResident.get(b)), Boolean.TRUE.equals(plotResident.get(a))
+            );
+            if (plot != 0) {
+                return plot;
+            }
+            return Boolean.compare(a instanceof net.minecraft.server.level.ServerPlayer, b instanceof net.minecraft.server.level.ServerPlayer);
+        });
         for (Entity e : ordered) {
             boolean plot = Boolean.TRUE.equals(plotResident.get(e));
             if (e.isRemoved() && !plot) {
@@ -771,22 +800,15 @@ public final class IPShipPortalTraversal {
             Entity vehicle = after.get(link.getValue());
             if (child != null && vehicle != null && !child.isRemoved() && !vehicle.isRemoved()
                 && child.level() == destLevel && vehicle.level() == destLevel) {
-                boolean plotVehicle = Boolean.TRUE.equals(plotResident.get(link.getValue()));
                 if (child instanceof net.minecraft.server.level.ServerPlayer sp) {
-                    if (plotVehicle) {
-                        ((qouteall.imm_ptl.core.ducks.IEServerPlayerEntity) sp)
-                            .ip_startRidingWithoutTeleportRequest(vehicle);
-                        LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
-                    } else {
-                        // World vehicles (e.g. a pig on the deck) are recreated with a new client
-                        // copy; leave the player standing at the destination to avoid a stale client
-                        // passenger link. The vehicle itself still moves with the ship.
-                        LOGGER.info("[IPShipPortal] left {} dismounted at destination (world vehicle {})",
-                            child.getType(), vehicle.getType());
-                    }
+                    ((qouteall.imm_ptl.core.ducks.IEServerPlayerEntity) sp)
+                        .ip_startRidingWithoutTeleportRequest(vehicle);
+                    LOGGER.info("[IPShipPortal] remounted {} on {} at dest pos {} yRot {} xRot {} (vehicle at {})",
+                        child.getType(), vehicle.getType(), sp.position(), sp.getYRot(), sp.getXRot(), vehicle.position());
+                    CAMERA_CHECKS.add(new CameraCheck(sp, level.getServer().getTickCount()));
                 } else {
                     child.startRiding(vehicle, true, false);
-                    LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
+                    LOGGER.info("[IPShipPortal] remounted {} on {} at {}", child.getType(), vehicle.getType(), vehicle.position());
                 }
             }
         }

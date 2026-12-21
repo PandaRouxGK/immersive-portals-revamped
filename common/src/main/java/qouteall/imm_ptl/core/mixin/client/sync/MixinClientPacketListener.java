@@ -124,6 +124,21 @@ public abstract class MixinClientPacketListener implements IEClientPlayNetworkHa
             ClientTeleportationManager.forceTeleportPlayer(
                 packetDim, packetPos
             );
+            final int[] cameraChecks = {0};
+            IPGlobal.CLIENT_TASK_LIST.addTask(() -> {
+                LocalPlayer p = Minecraft.getInstance().player;
+                if (p == null) {
+                    return true;
+                }
+                LOGGER.info(
+                    "[IPShipPortal] client camera check +{} ticks: pos {} yRot {} xRot {} dim {} vehicle {}",
+                    cameraChecks[0], p.position(), p.getYRot(), p.getXRot(),
+                    p.level().dimension().identifier(),
+                    p.getVehicle() == null ? "none" : p.getVehicle().getType().toString()
+                );
+                cameraChecks[0]++;
+                return cameraChecks[0] > 3;
+            });
 
 //            ClientTeleportationManager.disableTeleportFor(2);
         }

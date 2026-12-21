@@ -519,7 +519,26 @@ public class ClientTeleportationManager {
         }
         
         player.setPos(destination.x, destination.y, destination.z);
+        // Do not let the local player fall for the one tick before a remount packet (seated
+        // hand-off) arrives; the server position/vehicle packet settles it on the next tick.
+        player.setDeltaMovement(Vec3.ZERO);
+        player.setOnGround(true);
         McHelper.adjustVehicle(player);
+        // Hold the destination position for the first client ticks until a vehicle remount packet
+        // (if any) arrives, so the local camera does not drop for one tick before riding again.
+        final int[] holdTicks = {2};
+        IPGlobal.CLIENT_TASK_LIST.addTask(() -> {
+            LocalPlayer p = Minecraft.getInstance().player;
+            if (p == null) {
+                return true;
+            }
+            if (p.getVehicle() == null && p.level().dimension() == toDimension) {
+                p.setPos(destination.x, destination.y, destination.z);
+                p.setDeltaMovement(Vec3.ZERO);
+            }
+            holdTicks[0]--;
+            return holdTicks[0] < 0;
+        });
         
         lastPlayerEyePos = null;
         

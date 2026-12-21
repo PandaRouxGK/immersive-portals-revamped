@@ -240,6 +240,7 @@ public final class IPSableStraddleImages {
         image.hadPose = false;
         AABB hull = IPSableBridge.worldAabb(sub);
         AABB behind = clipBehindPlane(portal, hull);
+        behind = clipToOpening(portal, behind);
         if (behind == null || behind.getXsize() <= 1.0e-3 || behind.getYsize() <= 1.0e-3 || behind.getZsize() <= 1.0e-3) {
             return;
         }
@@ -292,6 +293,44 @@ public final class IPSableStraddleImages {
             LOGGER.warn("[IPShipPortal] creating straddle image box failed: {}", e.toString());
             image.box = null;
         }
+    }
+
+    /**
+     * Limits the image to the real portal opening window in the portal plane, so destination
+     * contacts count only for the part of the hull that passes through the opening and never for
+     * the overhang outside the frame. This clips the physics box itself (not only the visuals).
+     */
+    private static AABB clipToOpening(Portal portal, AABB hull) {
+        if (hull == null) {
+            return null;
+        }
+        Vec3 normal = portal.getNormal();
+        AABB opening = portal.getBoundingBox();
+        double minX = hull.minX, minY = hull.minY, minZ = hull.minZ;
+        double maxX = hull.maxX, maxY = hull.maxY, maxZ = hull.maxZ;
+        if (Math.abs(normal.x) > 0.99) {
+            minY = Math.max(minY, opening.minY);
+            maxY = Math.min(maxY, opening.maxY);
+            minZ = Math.max(minZ, opening.minZ);
+            maxZ = Math.min(maxZ, opening.maxZ);
+        } else if (Math.abs(normal.y) > 0.99) {
+            minX = Math.max(minX, opening.minX);
+            maxX = Math.min(maxX, opening.maxX);
+            minZ = Math.max(minZ, opening.minZ);
+            maxZ = Math.min(maxZ, opening.maxZ);
+        } else if (Math.abs(normal.z) > 0.99) {
+            minX = Math.max(minX, opening.minX);
+            maxX = Math.min(maxX, opening.maxX);
+            minY = Math.max(minY, opening.minY);
+            maxY = Math.min(maxY, opening.maxY);
+        } else {
+            // Non axis-aligned portal: keep the plane clip (coarse approximation).
+            return hull;
+        }
+        if (minX >= maxX || minY >= maxY || minZ >= maxZ) {
+            return null;
+        }
+        return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     private static AABB clipBehindPlane(Portal portal, AABB hull) {
