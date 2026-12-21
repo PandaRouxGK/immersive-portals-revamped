@@ -217,6 +217,9 @@ public class FabricIPPlatform implements IPPlatform {
 
     @Override
     public boolean allowTeleportingEntity(Entity entity, Portal portal) {
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.isCarriedByStraddle(entity)) {
+            return false;
+        }
         return true;
     }
 

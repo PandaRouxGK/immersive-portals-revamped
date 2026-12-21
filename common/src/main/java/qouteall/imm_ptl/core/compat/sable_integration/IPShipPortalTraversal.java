@@ -68,6 +68,12 @@ public final class IPShipPortalTraversal {
     private static final Map<UUID, Long> LAST_MOVE_TICK = new HashMap<>();
     private static final Set<UUID> SUPPRESSED_UNTIL_CLEAR = new HashSet<>();
     private static final Map<UUID, AABB> LAST_HULL = new HashMap<>();
+    /** Last carrier position per straddling ship, used to carry seated/passive entities continuously. */
+    private static final Map<UUID, Vector3d> STRADDLE_CARRY_POS = new HashMap<>();
+    /** Entities currently carried by a straddling ship, so the portal entity does not teleport them mid-straddle. */
+    private static final Map<UUID, Set<UUID>> CARRIED_BY_SHIP = new HashMap<>();
+    /** Short client-visible memory of carried entities (integrated server shares statics) so the portal does not mirror-teleport them. */
+    private static final Map<UUID, Long> CARRIED_RECENT = new HashMap<>();
     private static final Map<UUID, Hold> HOLDING = new HashMap<>();
     private static final Set<UUID> HOLD_DONE = new HashSet<>();
     private static final Set<MinecraftServer> JOURNAL_SCANNED =
@@ -99,8 +105,12 @@ public final class IPShipPortalTraversal {
         LAST_HULL.clear();
         HOLDING.clear();
         HOLD_DONE.clear();
+        STRADDLE_CARRY_POS.clear();
+        CARRIED_BY_SHIP.clear();
+        CARRIED_RECENT.clear();
         JOURNAL_SCANNED.clear();
         pauseServer = null;
+        IPSableStraddleImages.clearState();
         IPShipPortalSync.reset();
     }
 
@@ -138,8 +148,15 @@ public final class IPShipPortalTraversal {
             }
         }
         LAST_HULL.keySet().retainAll(seen);
+        STRADDLE_CARRY_POS.keySet().retainAll(seen);
+        CARRIED_BY_SHIP.keySet().retainAll(seen);
         HOLD_DONE.retainAll(seen);
         HOLDING.keySet().retainAll(seen);
+        try {
+            IPSableStraddleImages.retainShips(seen);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] pruning straddle images failed: {}", e.toString());
+        }
     }
 
     /**
@@ -257,10 +274,12 @@ public final class IPShipPortalTraversal {
         }
 
         if (portals.isEmpty() || SUPPRESSED_UNTIL_CLEAR.contains(shipId)) {
+            IPSableStraddleImages.update(level, container, sub, List.of(), tick);
             return;
         }
 
         Portal handoffPortal = null;
+        List<Portal> straddlingPortals = new java.util.ArrayList<>();
         for (Portal portal : portals) {
             double[] range = cornerDistanceRange(portal, tightHull);
             double minDist = range[0];
@@ -273,12 +292,28 @@ public final class IPShipPortalTraversal {
             }
             if (straddling) {
                 saved.add(shipId, portal.getUUID());
+                straddlingPortals.add(portal);
             } else if (!crossing) {
                 saved.remove(shipId, portal.getUUID());
             }
             if (crossing && handoffPortal == null) {
                 handoffPortal = portal;
             }
+        }
+        try {
+            IPSableStraddleImages.update(level, container, sub, straddlingPortals, tick);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] straddle image update failed for ship {}: {}", shipId, e.toString());
+        }
+        if (!straddlingPortals.isEmpty()) {
+            try {
+                carryStraddlingEntities(level, sub);
+            } catch (Throwable e) {
+                LOGGER.warn("[IPShipPortal] carrying straddle entities failed for ship {}: {}", shipId, e.toString());
+            }
+        } else {
+            STRADDLE_CARRY_POS.remove(shipId);
+            CARRIED_BY_SHIP.remove(shipId);
         }
         if (handoffPortal == null) {
             return;
@@ -358,6 +393,89 @@ public final class IPShipPortalTraversal {
         return new AABB(x - 2.0, y - 2.0, z - 2.0, x + 2.0, y + 2.0, z + 2.0);
     }
 
+    /**
+     * Carries entities that sit or ride on a straddling ship but are not moved by Sable itself
+     * (for example a passenger of a vehicle on the deck) by the ship's per-tick displacement.
+     * Sable-tracked entities already follow the sub-level and are skipped.
+     */
+    private static void carryStraddlingEntities(ServerLevel level, ServerSubLevel sub) {
+        UUID shipId = sub.getUniqueId();
+        Vector3d current = new Vector3d(sub.logicalPose().position());
+        Vector3d previous = STRADDLE_CARRY_POS.put(shipId, current);
+        if (previous == null) {
+            return;
+        }
+        double dx = current.x - previous.x;
+        double dy = current.y - previous.y;
+        double dz = current.z - previous.z;
+        if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < 1.0e-5) {
+            return;
+        }
+        Set<UUID> carriedNow = new HashSet<>();
+        CARRIED_BY_SHIP.put(shipId, carriedNow);
+        AABB hull = IPSableBridge.worldAabb(sub).inflate(0.9);
+        for (Entity e : level.getAllEntities()) {
+            if (e.isRemoved() || e instanceof Portal) {
+                continue;
+            }
+            if (!hull.contains(e.position().add(0, 0.1, 0))) {
+                continue;
+            }
+            // Skip entities Sable already moves with the sub-level (or whose root vehicle is tracked).
+            boolean tracked = false;
+            try {
+                Entity root = e;
+                while (root.getVehicle() != null) {
+                    root = root.getVehicle();
+                }
+                dev.ryanhcode.sable.sublevel.SubLevel ts = dev.ryanhcode.sable.Sable.HELPER.getTrackingSubLevel(root);
+                if (ts != null && shipId.equals(ts.getUniqueId())) {
+                    tracked = true;
+                }
+                dev.ryanhcode.sable.sublevel.SubLevel vs = dev.ryanhcode.sable.Sable.HELPER.getVehicleSubLevel(root);
+                if (vs != null && shipId.equals(vs.getUniqueId())) {
+                    tracked = true;
+                }
+            } catch (Throwable ignored) {
+            }
+            if (tracked) {
+                continue;
+            }
+            carriedNow.add(e.getUUID());
+            CARRIED_RECENT.put(e.getUUID(), System.currentTimeMillis() + 1500L);
+            double nx = e.getX() + dx;
+            double ny = e.getY() + dy;
+            double nz = e.getZ() + dz;
+            if (e instanceof net.minecraft.server.level.ServerPlayer sp) {
+                sp.connection.teleport(nx, ny, nz, sp.getYRot(), sp.getXRot());
+            } else {
+                e.setPos(nx, ny, nz);
+                e.syncPosition = true;
+                e.needsSync = true;
+            }
+        }
+    }
+
+    public static boolean isCarriedByStraddle(Entity entity) {
+        if (CARRIED_BY_SHIP.isEmpty() && CARRIED_RECENT.isEmpty()) {
+            return false;
+        }
+        UUID id = entity.getUUID();
+        for (Set<UUID> set : CARRIED_BY_SHIP.values()) {
+            if (set.contains(id)) {
+                return true;
+            }
+        }
+        Long until = CARRIED_RECENT.get(id);
+        if (until != null) {
+            if (until > System.currentTimeMillis()) {
+                return true;
+            }
+            CARRIED_RECENT.remove(id);
+        }
+        return false;
+    }
+
     private static void handOff(
         ServerLevel level, ServerLevel destLevel, ServerSubLevelContainer container, ServerSubLevel sub,
         Portal portal, IPStraddleSavedSessions saved, long tick
@@ -390,6 +508,9 @@ public final class IPShipPortalTraversal {
         LAST_MOVE_TICK.put(shipId, tick);
         SUPPRESSED_UNTIL_CLEAR.add(shipId);
         LAST_HULL.remove(shipId);
+        STRADDLE_CARRY_POS.remove(shipId);
+        CARRIED_BY_SHIP.remove(shipId);
+        IPSableStraddleImages.removeShip(shipId);
         for (UUID portalId : saved.portalsOf(shipId)) {
             saved.remove(shipId, portalId);
         }
@@ -562,14 +683,27 @@ public final class IPShipPortalTraversal {
         IdentityHashMap<Entity, Entity> vehicleLinks = attached.vehicleLinks();
         IdentityHashMap<Entity, Boolean> plotResident = attached.plotResident();
         IdentityHashMap<Entity, Vec3> plotPositions = attached.plotPositions();
+        Set<Entity> vehiclesToSync = new java.util.HashSet<>();
         for (Entity e : new ArrayList<>(toMove)) {
             if (e.getVehicle() != null) {
+                vehiclesToSync.add(e.getVehicle());
                 if (e instanceof net.minecraft.server.level.ServerPlayer sp) {
                     // Sable's dismount placement teleports the player and sends a source-dimension
                     // position packet that desyncs the portal crossing; detach the links only.
                     ((qouteall.imm_ptl.core.ducks.IEEntity) sp).ip_removeVehicleSilently();
                 } else {
                     e.stopRiding();
+                }
+            }
+        }
+        // Tell clients the old vehicle has no passengers, otherwise the destination add-entity
+        // packet for the recreated vehicle is ignored while the old client copy still has them.
+        for (Entity vehicle : vehiclesToSync) {
+            if (!vehicle.isRemoved()) {
+                net.minecraft.network.protocol.game.ClientboundSetPassengersPacket packet =
+                    new net.minecraft.network.protocol.game.ClientboundSetPassengersPacket(vehicle);
+                for (net.minecraft.server.level.ServerPlayer p : level.players()) {
+                    p.connection.send(packet);
                 }
             }
         }
@@ -637,13 +771,23 @@ public final class IPShipPortalTraversal {
             Entity vehicle = after.get(link.getValue());
             if (child != null && vehicle != null && !child.isRemoved() && !vehicle.isRemoved()
                 && child.level() == destLevel && vehicle.level() == destLevel) {
+                boolean plotVehicle = Boolean.TRUE.equals(plotResident.get(link.getValue()));
                 if (child instanceof net.minecraft.server.level.ServerPlayer sp) {
-                    ((qouteall.imm_ptl.core.ducks.IEServerPlayerEntity) sp)
-                        .ip_startRidingWithoutTeleportRequest(vehicle);
+                    if (plotVehicle) {
+                        ((qouteall.imm_ptl.core.ducks.IEServerPlayerEntity) sp)
+                            .ip_startRidingWithoutTeleportRequest(vehicle);
+                        LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
+                    } else {
+                        // World vehicles (e.g. a pig on the deck) are recreated with a new client
+                        // copy; leave the player standing at the destination to avoid a stale client
+                        // passenger link. The vehicle itself still moves with the ship.
+                        LOGGER.info("[IPShipPortal] left {} dismounted at destination (world vehicle {})",
+                            child.getType(), vehicle.getType());
+                    }
                 } else {
                     child.startRiding(vehicle, true, false);
+                    LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
                 }
-                LOGGER.info("[IPShipPortal] remounted {} on {}", child.getType(), vehicle.getType());
             }
         }
         LOGGER.info("[IPShipPortal] moved {} entities with ship ({})",
