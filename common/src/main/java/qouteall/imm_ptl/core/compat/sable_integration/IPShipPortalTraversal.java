@@ -64,6 +64,12 @@ public final class IPShipPortalTraversal {
     private static final int COOLDOWN_TICKS = 100;
     private static final double MAX_SUBLEVEL_VOLUME = 2000000.0;
     private static final int HOLD_MAX_TICKS = 100;
+    /** A portal whose plane is horizontal (normal mostly vertical), e.g. a floor portal. */
+    private static final double FLOOR_PORTAL_MIN_NORMAL_Y = 0.7;
+    /** Distance at which a hull counts as touching a floor portal plane. */
+    private static final double FLOOR_CONTACT_EPS = 0.06;
+    /** A ship that just arrived on a floor portal stays untouched while it rests this close to it. */
+    private static final double ARRIVAL_GUARD_RADIUS = 5.0;
 
     private static final Map<UUID, Long> LAST_MOVE_TICK = new HashMap<>();
     private static final Set<UUID> SUPPRESSED_UNTIL_CLEAR = new HashSet<>();
@@ -77,6 +83,9 @@ public final class IPShipPortalTraversal {
     private record CameraCheck(net.minecraft.server.level.ServerPlayer player, long startTick) {}
     private static final List<CameraCheck> CAMERA_CHECKS = new ArrayList<>();
     private static final Map<UUID, Hold> HOLDING = new HashMap<>();
+    /** Where a ship arrived through a floor portal, so landing back on that portal does not send it back. */
+    private record ArrivalGuard(String dimension, Vec3 pos) {}
+    private static final Map<UUID, ArrivalGuard> ARRIVAL_GUARD = new HashMap<>();
     private static final Set<UUID> HOLD_DONE = new HashSet<>();
     private static final Set<MinecraftServer> JOURNAL_SCANNED =
         Collections.newSetFromMap(new IdentityHashMap<>());
@@ -107,6 +116,7 @@ public final class IPShipPortalTraversal {
         LAST_HULL.clear();
         HOLDING.clear();
         HOLD_DONE.clear();
+        ARRIVAL_GUARD.clear();
         STRADDLE_CARRY_POS.clear();
         CARRIED_BY_SHIP.clear();
         CARRIED_RECENT.clear();
@@ -277,6 +287,15 @@ public final class IPShipPortalTraversal {
             HOLD_DONE.add(shipId);
         }
 
+        ArrivalGuard guard = ARRIVAL_GUARD.get(shipId);
+        if (guard != null) {
+            if (guard.dimension().equals(level.dimension().identifier().toString())
+                && toVec3(sub).distanceTo(guard.pos()) < ARRIVAL_GUARD_RADIUS) {
+                return;
+            }
+            ARRIVAL_GUARD.remove(shipId);
+        }
+
         AABB inflated = tightHull.inflate(1.0);
         AABB prevHull = LAST_HULL.put(shipId, tightHull);
         List<Portal> portals = overlappingPortals(level, inflated);
@@ -316,13 +335,30 @@ public final class IPShipPortalTraversal {
                 double prevMax = cornerDistanceRange(portal, prevHull)[1];
                 crossing = prevMax >= 0.0;
             }
-            if (straddling) {
+            // A floor portal has solid ground right behind its plane (or the hull rests on the plane),
+            // so the whole hull can never get behind the plane: hand off as soon as the hull touches it.
+            boolean floorContact = false;
+            if (isFloorPortal(portal) && hullOverPortalOpening(portal, tightHull)
+                && minDist <= FLOOR_CONTACT_EPS && maxDist >= -FLOOR_CONTACT_EPS) {
+                double centreDist = portal.getDistanceToPlane(tightHull.getCenter());
+                // Ignore a hull that slipped entirely behind the plane; it is leaving the portal.
+                floorContact = maxDist > FLOOR_CONTACT_EPS || centreDist > -0.5;
+                if (floorContact) {
+                    LOGGER.info(
+                        "[IPShipPortal] floor portal contact for ship {} via portal {}: minDist={} maxDist={} centreDist={}",
+                        shipId, portal.getUUID(), String.format("%.3f", minDist),
+                        String.format("%.3f", maxDist), String.format("%.3f", centreDist)
+                    );
+                }
+            }
+            boolean handoff = crossing || floorContact;
+            if (straddling && !floorContact) {
                 saved.add(shipId, portal.getUUID());
                 straddlingPortals.add(portal);
-            } else if (!crossing) {
+            } else if (!handoff) {
                 saved.remove(shipId, portal.getUUID());
             }
-            if (crossing && handoffPortal == null) {
+            if (handoff && handoffPortal == null) {
                 handoffPortal = portal;
             }
         }
@@ -509,6 +545,9 @@ public final class IPShipPortalTraversal {
         UUID shipId = sub.getUniqueId();
         Vec3 shipPos = toVec3(sub);
         Vec3 destPos = portal.transformPoint(shipPos);
+        if (isFloorPortal(portal)) {
+            destPos = clearFloorArrival(portal, destPos, IPSableBridge.worldAabb(sub), destLevel);
+        }
         Quaterniond rotation = portalRotation(portal);
 
         Vector3d linear = new Vector3d();
@@ -580,10 +619,65 @@ public final class IPShipPortalTraversal {
                 LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
             }
         }
+        ARRIVAL_GUARD.put(shipId, new ArrivalGuard(destLevel.dimension().identifier().toString(), destPos));
         try {
             IPShipPortalSync.onShipArrived(destLevel, moved.sub());
         } catch (Throwable ignored) {
         }
+    }
+
+    /** True when the portal plane is horizontal (floor/ceiling portal). */
+    private static boolean isFloorPortal(Portal portal) {
+        return Math.abs(portal.getNormal().y) > FLOOR_PORTAL_MIN_NORMAL_Y;
+    }
+
+    /** True when the hull centre projects onto the portal opening (small margin). */
+    private static boolean hullOverPortalOpening(Portal portal, AABB hull) {
+        Vec3 local = hull.getCenter().subtract(portal.getOriginPos());
+        double w = local.dot(portal.getAxisW());
+        double h = local.dot(portal.getAxisH());
+        return Math.abs(w) <= portal.getWidth() * 0.5 + 1.0 && Math.abs(h) <= portal.getHeight() * 0.5 + 1.0;
+    }
+
+    /**
+     * After a floor portal maps the hull, its box can sit inside the destination ground (the ground is
+     * right behind the destination plane). Lift it along world up until it clears solid blocks, as IP
+     * pushes a teleported entity out of the destination floor.
+     */
+    private static Vec3 clearFloorArrival(Portal portal, Vec3 destPos, AABB srcHull, ServerLevel destLevel) {
+        double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i < 8; i++) {
+            Vec3 corner = new Vec3(
+                (i & 1) == 0 ? srcHull.minX : srcHull.maxX,
+                (i & 2) == 0 ? srcHull.minY : srcHull.maxY,
+                (i & 4) == 0 ? srcHull.minZ : srcHull.maxZ
+            );
+            Vec3 mapped = portal.transformPoint(corner);
+            minX = Math.min(minX, mapped.x); maxX = Math.max(maxX, mapped.x);
+            minY = Math.min(minY, mapped.y); maxY = Math.max(maxY, mapped.y);
+            minZ = Math.min(minZ, mapped.z); maxZ = Math.max(maxZ, mapped.z);
+        }
+        AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        if (destLevel.noCollision(box)) {
+            return destPos;
+        }
+        double step = 0.125;
+        for (int i = 1; i <= 160; i++) {
+            double dy = i * step;
+            if (destLevel.noCollision(box.move(0.0, dy, 0.0))) {
+                LOGGER.info("[IPShipPortal] floor arrival cleared upward by {} blocks", String.format("%.3f", dy));
+                return destPos.add(0.0, dy, 0.0);
+            }
+        }
+        for (int i = 1; i <= 160; i++) {
+            double dy = -i * step;
+            if (destLevel.noCollision(box.move(0.0, dy, 0.0))) {
+                LOGGER.info("[IPShipPortal] floor arrival cleared downward by {} blocks", String.format("%.3f", -dy));
+                return destPos.add(0.0, dy, 0.0);
+            }
+        }
+        return destPos;
     }
 
     /** Minimum and maximum portal-plane distance over the eight corners of the hull. */
