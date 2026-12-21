@@ -30,6 +30,7 @@ public class CubismPortalMapping {
     private static Method onClientViewRadius;
     private static Method onClientChunkPacket;
     private static Method onClientChunkUnloaded;
+    private static Method collectSeamChunksAt;
     private static boolean clientChecked;
     private static boolean clientAvailable;
     
@@ -50,6 +51,14 @@ public class CubismPortalMapping {
         }
         catch (ClassNotFoundException | NoSuchMethodException e) {
             Helper.log("Cubism is present but its portal mapping is not available: " + e);
+        }
+        try {
+            collectSeamChunksAt = Class.forName(COMPAT_CLASS).getMethod(
+                "collectSeamChunks", ServerLevel.class, double.class, double.class, double.class, int.class
+            );
+        }
+        catch (ClassNotFoundException | NoSuchMethodException e) {
+            Helper.log("Cubism seam chunks at a position are not available: " + e);
         }
     }
     
@@ -109,6 +118,30 @@ public class CubismPortalMapping {
         catch (ReflectiveOperationException e) {
             available = false;
             Helper.log("Cubism seam chunk collection failed: " + e);
+            return NO_CHUNKS;
+        }
+    }
+    
+    /**
+     * Packed chunk positions of the neighbor faces seen across the seams around a position in the given
+     * level, each followed by its distance in chunks, or an empty array.
+     */
+    public static long[] collectSeamChunksInLevel(
+        ServerLevel level, double x, double y, double z, int viewDistance
+    ) {
+        if (!IPPlatform.get().isModLoaded("cubism")) {
+            return NO_CHUNKS;
+        }
+        init();
+        if (collectSeamChunksAt == null) {
+            return NO_CHUNKS;
+        }
+        try {
+            return (long[]) collectSeamChunksAt.invoke(null, level, x, y, z, viewDistance);
+        }
+        catch (ReflectiveOperationException e) {
+            collectSeamChunksAt = null;
+            Helper.log("Cubism seam chunk collection at a position failed: " + e);
             return NO_CHUNKS;
         }
     }

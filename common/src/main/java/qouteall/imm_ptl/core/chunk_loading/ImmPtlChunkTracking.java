@@ -27,6 +27,9 @@ import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.q_misc_util.my_util.IntBox;
 import qouteall.imm_ptl.core.McHelper;
 import qouteall.imm_ptl.core.compat.CubismPortalMapping;
+import qouteall.imm_ptl.core.portal.Portal;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -175,10 +178,37 @@ public class ImmPtlChunkTracking {
         
         chunkLoaders.addAll(playerInfo.additionalChunkLoaders);
 
+        MinecraftServer server = player.level().getServer();
+
+        // A portal to another dimension: also load, around the destination position, the chunks the player
+        // will see when he arrives, at the same distance as the direct loader that takes over after the
+        // crossing. The portal loader alone stops at the indirect loading radius cap, so the rest of the
+        // destination would stream in at once when the dimension changes, which looks like a reload.
+        int playerLoadDistance = McHelper.getPlayerLoadDistance(player);
+        List<Portal> crossDimensionPortals = ChunkVisibility.getNearbyPortals(
+            (ServerLevel) player.level(),
+            player.position(),
+            portal -> portal.broadcastToPlayer(player)
+                && portal.getDestDim() != player.level().dimension(),
+            PerformanceLevel.getVisiblePortalRangeChunks(playerInfo.performanceLevel), 256
+        );
+        for (Portal portal : crossDimensionPortals) {
+            ResourceKey<Level> destDim = portal.getDestDim();
+            if (server.getLevel(destDim) == null) {
+                continue;
+            }
+            Vec3 mapped = portal.transformPoint(player.position());
+            chunkLoaders.add(new ChunkLoader(
+                new DimensionalChunkPos(
+                    destDim,
+                    new ChunkPos(Mth.floor(mapped.x) >> 4, Mth.floor(mapped.z) >> 4)
+                ),
+                playerLoadDistance
+            ));
+        }
+
         // the loading tickets above do not simulate; make the area around nearby portal destinations entity ticking
         PortalSimulationTickets.updateForPlayer(player);
-
-        MinecraftServer server = player.level().getServer();
         
         for (ChunkLoader chunkLoader : chunkLoaders) {
             ResourceKey<Level> dimension = chunkLoader.dimension();
@@ -244,52 +274,78 @@ public class ImmPtlChunkTracking {
 		// Immersive Portals replaces Cubism's seam chunk tracking on the chunk map. Add the chunks of the
 		// neighbor faces that the player sees across the seams of the cube.
 		ServerLevel playerWorld = (ServerLevel) player.level();
-		long[] seamChunks = CubismPortalMapping.collectSeamChunks(
-			player, McHelper.getPlayerLoadDistance(player) + 1
-		);
-		if (seamChunks.length > 0) {
-			ResourceKey<Level> dimension = playerWorld.dimension();
-			var chunkRecordMap = getDimChunkWatchRecords(dimension);
-			ImmPtlChunkTickets ticketInfo = ImmPtlChunkTickets.get(playerWorld);
-			playerInfo.visibleDimensions.add(dimension);
+		int seamViewDistance = playerLoadDistance + 1;
+		addCubismSeamChunks(player, playerInfo, playerWorld, player.position(), seamViewDistance);
 
-			for (int i = 0; i + 1 < seamChunks.length; i += 2) {
-				long chunkPos = seamChunks[i];
-				int distanceToSource = (int) seamChunks[i + 1];
-				var records =
-					chunkRecordMap.computeIfAbsent(chunkPos, k -> new Object2ObjectOpenHashMap<>());
-
-				ticketInfo.markForLoading(chunkPos, distanceToSource, generationCounter);
-
-				records.compute(player, (k, record) -> {
-					if (record == null) {
-						PlayerWatchRecord newRecord = new PlayerWatchRecord(
-							player, dimension, chunkPos, generationCounter, distanceToSource,
-							false, false
-						);
-						playerInfo.markPendingLoading(newRecord);
-						playerInfo.loadedChunks++;
-						return newRecord;
-					}
-					if (record.lastWatchGeneration == generationCounter) {
-						if (distanceToSource < record.distanceToSource) {
-							record.distanceToSource = distanceToSource;
-							playerInfo.markPendingLoading(record);
-						}
-					}
-					else {
-						playerInfo.loadedChunks++;
-						if (distanceToSource < record.distanceToSource) {
-							record.distanceToSource = distanceToSource;
-							playerInfo.markPendingLoading(record);
-						}
-						record.distanceToSource = distanceToSource;
-						record.lastWatchGeneration = generationCounter;
-						record.isBoundary = false;
-					}
-					return record;
-				});
+		// The destination cube has seams too. Load its neighbor-face chunks through the portal while the
+		// player still sees it, so that crossing keeps the chunks already sent instead of streaming the
+		// whole destination cube afterwards (which looks like the world reloads).
+		for (Portal portal : crossDimensionPortals) {
+			ServerLevel destWorld = server.getLevel(portal.getDestDim());
+			if (destWorld == null) {
+				continue;
 			}
+			addCubismSeamChunks(
+				player, playerInfo, destWorld,
+				portal.transformPoint(player.position()), seamViewDistance
+			);
+		}
+	}
+
+	private static void addCubismSeamChunks(
+		ServerPlayer player,
+		PlayerChunkLoading playerInfo,
+		ServerLevel world,
+		Vec3 center,
+		int viewDistance
+	) {
+		long[] seamChunks = CubismPortalMapping.collectSeamChunksInLevel(
+			world, center.x, center.y, center.z, viewDistance
+		);
+		if (seamChunks.length == 0) {
+			return;
+		}
+		ResourceKey<Level> dimension = world.dimension();
+		var chunkRecordMap = getDimChunkWatchRecords(dimension);
+		ImmPtlChunkTickets ticketInfo = ImmPtlChunkTickets.get(world);
+		playerInfo.visibleDimensions.add(dimension);
+
+		for (int i = 0; i + 1 < seamChunks.length; i += 2) {
+			long chunkPos = seamChunks[i];
+			int distanceToSource = (int) seamChunks[i + 1];
+			var records =
+				chunkRecordMap.computeIfAbsent(chunkPos, k -> new Object2ObjectOpenHashMap<>());
+
+			ticketInfo.markForLoading(chunkPos, distanceToSource, generationCounter);
+
+			records.compute(player, (k, record) -> {
+				if (record == null) {
+					PlayerWatchRecord newRecord = new PlayerWatchRecord(
+						player, dimension, chunkPos, generationCounter, distanceToSource,
+						false, false
+					);
+					playerInfo.markPendingLoading(newRecord);
+					playerInfo.loadedChunks++;
+					return newRecord;
+				}
+				if (record.lastWatchGeneration == generationCounter) {
+					if (distanceToSource < record.distanceToSource) {
+						record.distanceToSource = distanceToSource;
+						playerInfo.markPendingLoading(record);
+					}
+				}
+				else {
+					playerInfo.loadedChunks++;
+					if (distanceToSource < record.distanceToSource) {
+						record.distanceToSource = distanceToSource;
+						playerInfo.markPendingLoading(record);
+					}
+					record.distanceToSource = distanceToSource;
+					record.lastWatchGeneration = generationCounter;
+					record.isBoundary = false;
+				}
+				return record;
+			});
 		}
 	}
 	
