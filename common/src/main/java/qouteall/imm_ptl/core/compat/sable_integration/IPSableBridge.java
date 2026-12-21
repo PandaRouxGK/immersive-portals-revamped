@@ -12,6 +12,7 @@
 package qouteall.imm_ptl.core.compat.sable_integration;
 
 import com.mojang.logging.LogUtils;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
@@ -34,7 +35,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.slf4j.Logger;
 
 import java.util.BitSet;
@@ -57,6 +60,19 @@ public final class IPSableBridge {
      */
     public static @Nullable Moved moveThroughPortal(
         ServerSubLevel sub, ServerLevel srcLevel, ServerLevel dstLevel, Vec3 destPos, @Nullable Quaterniond rotation
+    ) {
+        return moveThroughPortal(sub, srcLevel, dstLevel, destPos, rotation, null);
+    }
+
+    /**
+     * Moves a ship to dstLevel at destPos with its orientation premultiplied by rotation (null: unchanged).
+     * When {@code carried} is not null the ship is reloaded with that velocity (a straddle hand-off: the
+     * velocity was mapped through the portal by the caller); otherwise it arrives at rest.
+     * Returns null when the move is refused or fails; the ship is then restored in the source level when possible.
+     */
+    public static @Nullable Moved moveThroughPortal(
+        ServerSubLevel sub, ServerLevel srcLevel, ServerLevel dstLevel, Vec3 destPos, @Nullable Quaterniond rotation,
+        @Nullable Velocity carried
     ) {
         ServerSubLevelContainer srcContainer = SubLevelContainer.getContainer(srcLevel);
         ServerSubLevelContainer dstContainer = SubLevelContainer.getContainer(dstLevel);
@@ -81,10 +97,19 @@ public final class IPSableBridge {
             pose.orientation().premul(rotation);
         }
         fullTag.put("pose", SableNBTUtils.writePose3d(pose));
-        // Arrive at rest (the tag's saved velocities are reapplied on load by Sable).
-        fullTag.remove("linear_velocity");
-        fullTag.remove("angular_velocity");
+        if (carried == null) {
+            // Arrive at rest (the tag's saved velocities are reapplied on load by Sable).
+            fullTag.remove("linear_velocity");
+            fullTag.remove("angular_velocity");
+        } else {
+            fullTag.put("linear_velocity", SableNBTUtils.writeVector3d(new Vector3d(carried.linear())));
+            fullTag.put("angular_velocity", SableNBTUtils.writeVector3d(new Vector3d(carried.angular())));
+        }
 
+        IPShipPortalJournal.write(
+            srcLevel.getServer(), data.uuid(), srcLevel.dimension().identifier(), dstLevel.dimension().identifier(),
+            srcLevel.getMinY(), data
+        );
         srcContainer.removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
 
         Loaded loaded;
@@ -96,6 +121,10 @@ public final class IPSableBridge {
         }
 
         if (loaded != null) {
+            if (carried != null) {
+                setVelocity(loaded.sub(), carried);
+            }
+            IPShipPortalJournal.delete(srcLevel.getServer(), data.uuid());
             return new Moved(loaded.sub(), loaded.shift());
         }
 
@@ -106,6 +135,7 @@ public final class IPSableBridge {
                 ServerSubLevel restored = SubLevelSerializer.fullyLoad(srcLevel, original);
                 if (restored != null) {
                     LOGGER.info("[IPShipPortal] ship {} restored in {}", data.uuid(), srcLevel.dimension().identifier());
+                    IPShipPortalJournal.delete(srcLevel.getServer(), data.uuid());
                     return null;
                 }
             }
@@ -113,6 +143,33 @@ public final class IPSableBridge {
             LOGGER.error("[IPShipPortal] source restore failed for ship {}", data.uuid(), e);
         }
         return null;
+    }
+
+    /** Reloads a serialized sub-level in a destination container, rewriting plot and section coordinates. */
+    public static @Nullable Loaded reloadInDestination(
+        int srcMinY, ServerLevel dstLevel, ServerSubLevelContainer dstContainer, SubLevelData data
+    ) {
+        return tryLoad(srcMinY, dstLevel, dstContainer, data, false);
+    }
+
+    /** A velocity mapped through a portal, used to carry a ship's motion across a straddle hand-off. */
+    public record Velocity(Vector3dc linear, Vector3dc angular) {
+    }
+
+    private static void setVelocity(ServerSubLevel sub, Velocity velocity) {
+        try {
+            RigidBodyHandle body = RigidBodyHandle.of(sub);
+            if (body == null) {
+                return;
+            }
+            Vector3d linear = body.getLinearVelocity(new Vector3d());
+            Vector3d angular = body.getAngularVelocity(new Vector3d());
+            body.addLinearAndAngularVelocity(
+                new Vector3d(velocity.linear()).sub(linear), new Vector3d(velocity.angular()).sub(angular)
+            );
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] could not carry the ship's velocity through the portal: {}", e.toString());
+        }
     }
 
     public static @Nullable String whyNotMovable(ServerSubLevel sub, ServerLevel srcLevel, ServerLevel dstLevel) {

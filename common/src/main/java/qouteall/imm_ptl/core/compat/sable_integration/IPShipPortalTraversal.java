@@ -5,16 +5,22 @@
  * Portals Revamped, 2026. This project's changes are licensed under the PolyForm Shield
  * License 1.0.0; the original code stays under the Apache License 2.0. See NOTICE.
  *
- * M1 port to our Fabric 26.4.1 base: one-step ship crossing, no ipa_rapier, no straddle.
+ * Port to our Fabric 26.4.1 base of the Immersive Portals Revamped 1.21.1 straddle model:
+ * the sub-level stays in the plot of its source dimension while it straddles a portal and the
+ * hand-off to the destination happens only once the whole hull has crossed the plane, carrying
+ * pose and velocity mapped through the portal (crash journal, saved sessions and load hold).
  */
 package qouteall.imm_ptl.core.compat.sable_integration;
 
 import com.mojang.logging.LogUtils;
+import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
+import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -22,6 +28,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Quaterniond;
+import org.joml.Vector3d;
 import org.slf4j.Logger;
 import qouteall.imm_ptl.core.compat.IPPortalLookup;
 import qouteall.imm_ptl.core.portal.Portal;
@@ -29,32 +36,47 @@ import qouteall.imm_ptl.core.teleportation.ServerTeleportationManager;
 import qouteall.q_misc_util.my_util.DQuaternion;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
 import java.util.UUID;
 
 /**
- * Server-side one-step ship-through-portal driver (Sable classes only referenced here).
- * Every 4 ticks scans every sub-level of every level; a ship whose hull intersects a scale-1
- * portal that it is moving into is moved to the destination level in one step and suppressed
- * until it is clear of portals again.
+ * Server-side portal driver for Sable sub-levels (Sable classes only referenced here).
+ * <ul>
+ *     <li>While the hull straddles a portal plane, a session (ship, portal) is open and saved; the
+ *     sub-level keeps its physics, its plot and its motion in the source dimension and the client
+ *     renders the part behind the plane through the portal view.</li>
+ *     <li>Once the whole hull has crossed the plane (all corners behind), the ship is handed off:
+ *     serialized, removed from the source, reloaded in the destination with its pose and velocity
+ *     mapped through the portal, with a crash journal entry around the move.</li>
+ *     <li>A ship reloaded while straddling is held at its saved pose until the destination is ready
+ *     and reopens its saved session.</li>
+ * </ul>
  */
 public final class IPShipPortalTraversal {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final int SCAN_INTERVAL_TICKS = 4;
     private static final int COOLDOWN_TICKS = 100;
     private static final double MAX_SUBLEVEL_VOLUME = 2000000.0;
-    private static final double STILL_EPSILON = 0.05;
+    private static final int HOLD_MAX_TICKS = 100;
 
     private static final Map<UUID, Long> LAST_MOVE_TICK = new HashMap<>();
     private static final Set<UUID> SUPPRESSED_UNTIL_CLEAR = new HashSet<>();
-    private static final Map<UUID, Vec3> LAST_HULL_CENTER = new HashMap<>();
+    private static final Map<UUID, AABB> LAST_HULL = new HashMap<>();
+    private static final Map<UUID, Hold> HOLDING = new HashMap<>();
+    private static final Set<UUID> HOLD_DONE = new HashSet<>();
+    private static final Set<MinecraftServer> JOURNAL_SCANNED =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    private static MinecraftServer pauseServer = null;
     private static boolean sablePresent = false;
+
+    private record Hold(Pose3d pose, long startTick) {
+    }
 
     private IPShipPortalTraversal() {
     }
@@ -67,14 +89,18 @@ public final class IPShipPortalTraversal {
     public static void init(boolean present) {
         sablePresent = present;
         if (present) {
-            LOGGER.info("[IPShipPortal] Sable present: one-step ship crossing enabled (no ipa_rapier)");
+            LOGGER.info("[IPShipPortal] Sable present: straddle sessions and continuous hand-off enabled");
         }
     }
 
     public static void clearState() {
         LAST_MOVE_TICK.clear();
         SUPPRESSED_UNTIL_CLEAR.clear();
-        LAST_HULL_CENTER.clear();
+        LAST_HULL.clear();
+        HOLDING.clear();
+        HOLD_DONE.clear();
+        JOURNAL_SCANNED.clear();
+        pauseServer = null;
         IPShipPortalSync.reset();
     }
 
@@ -91,8 +117,17 @@ public final class IPShipPortalTraversal {
         if (SubLevelPhysicsSystem.IN_PHYSICS_STEP) {
             return;
         }
-        if (tick % SCAN_INTERVAL_TICKS != 0L) {
-            return;
+        if (JOURNAL_SCANNED.add(server)) {
+            try {
+                IPShipPortalJournal.replayPending(server);
+            } catch (Throwable e) {
+                LOGGER.warn("[IPShipPortal] journal replay failed: {}", e.toString());
+            }
+        }
+        try {
+            syncPauseState(server);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] pause state sync failed: {}", e.toString());
         }
         HashSet<UUID> seen = new HashSet<>();
         for (ServerLevel level : server.getAllLevels()) {
@@ -102,7 +137,49 @@ public final class IPShipPortalTraversal {
                 LOGGER.warn("[IPShipPortal] scan failed in {}: {}", level.dimension().identifier(), e.toString());
             }
         }
-        LAST_HULL_CENTER.keySet().retainAll(seen);
+        LAST_HULL.keySet().retainAll(seen);
+        HOLD_DONE.retainAll(seen);
+        HOLDING.keySet().retainAll(seen);
+    }
+
+    /**
+     * Persists Sable's per-level physics pause flag in the world data and restores it on load.
+     * The first tick after a server start applies the saved value, later ticks record command changes.
+     */
+    private static void syncPauseState(MinecraftServer server) {
+        IPSablePhysicsPauseStorage storage = IPSablePhysicsPauseStorage.of(server);
+        boolean first = pauseServer != server;
+        if (first) {
+            pauseServer = server;
+            for (ServerLevel level : server.getAllLevels()) {
+                ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+                if (container == null) {
+                    continue;
+                }
+                Boolean saved = storage.get(level.dimension().identifier().toString());
+                if (saved != null && saved) {
+                    container.physicsSystem().setPaused(true);
+                    LOGGER.info("[IPShipPortal] restored Sable physics pause in {}", level.dimension().identifier());
+                }
+            }
+        }
+        for (ServerLevel level : server.getAllLevels()) {
+            ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+            if (container == null) {
+                continue;
+            }
+            String dim = level.dimension().identifier().toString();
+            boolean current = container.physicsSystem().getPaused();
+            Boolean stored = storage.get(dim);
+            if (first) {
+                if (stored == null) {
+                    storage.set(dim, current);
+                }
+            } else if (stored == null || stored != current) {
+                storage.set(dim, current);
+                LOGGER.info("[IPShipPortal] Sable physics pause in {} is now {}", dim, current);
+            }
+        }
     }
 
     private static void scanLevel(MinecraftServer server, ServerLevel level, long tick, Set<UUID> seen) {
@@ -120,70 +197,203 @@ public final class IPShipPortalTraversal {
             }
             seen.add(sub.getUniqueId());
             try {
-                considerShip(server, level, sub, tick);
+                considerShip(server, level, container, sub, tick);
             } catch (Throwable e) {
                 LOGGER.warn("[IPShipPortal] ship {} failed: {}", sub.getUniqueId(), e.toString());
             }
         }
     }
 
-    private static void considerShip(MinecraftServer server, ServerLevel level, ServerSubLevel sub, long tick) {
+    private static void considerShip(
+        MinecraftServer server, ServerLevel level, ServerSubLevelContainer container, ServerSubLevel sub, long tick
+    ) {
         UUID shipId = sub.getUniqueId();
-        AABB hull = IPSableBridge.worldAabb(sub).inflate(1.0);
-        double volume = hull.getXsize() * hull.getYsize() * hull.getZsize();
+        AABB tightHull = IPSableBridge.worldAabb(sub);
+        double volume = tightHull.getXsize() * tightHull.getYsize() * tightHull.getZsize();
         if (volume > MAX_SUBLEVEL_VOLUME) {
             return;
         }
-        Vec3 center = hull.getCenter();
-        Vec3 previousCenter = LAST_HULL_CENTER.put(shipId, center);
-        if (previousCenter == null) {
+        IPStraddleSavedSessions saved = IPStraddleSavedSessions.of(server);
+
+        Hold hold = HOLDING.get(shipId);
+        if (hold != null) {
+            updateHold(server, level, container, sub, hold, tick, saved);
             return;
         }
+        if (!HOLD_DONE.contains(shipId)) {
+            List<UUID> savedPortals = saved.portalsOf(shipId);
+            if (!savedPortals.isEmpty()) {
+                Hold newHold = new Hold(new Pose3d(sub.logicalPose()), tick);
+                HOLDING.put(shipId, newHold);
+                HOLD_DONE.add(shipId);
+                LOGGER.info("[IPShipPortal] ship {} loaded while straddling {} portal(s): holding at {} until the destination is ready",
+                    shipId, savedPortals.size(), toVec3(sub));
+                updateHold(server, level, container, sub, newHold, tick, saved);
+                return;
+            }
+            HOLD_DONE.add(shipId);
+        }
 
-        List<Portal> tight = overlappingPortals(level, IPSableBridge.worldAabb(sub));
-        if (tight.isEmpty()) {
+        AABB inflated = tightHull.inflate(1.0);
+        AABB prevHull = LAST_HULL.put(shipId, tightHull);
+        List<Portal> portals = overlappingPortals(level, inflated);
+        List<Portal> tightPortals = overlappingPortals(level, tightHull);
+        if (tightPortals.isEmpty()) {
             SUPPRESSED_UNTIL_CLEAR.remove(shipId);
         }
-        List<Portal> candidates = overlappingPortals(level, hull);
-        if (candidates.isEmpty()) {
-            return;
+
+        // Forget saved sessions whose portal is no longer near the ship.
+        for (UUID savedPortal : saved.portalsOf(shipId)) {
+            boolean near = false;
+            for (Portal portal : portals) {
+                if (portal.getUUID().equals(savedPortal)) {
+                    near = true;
+                    break;
+                }
+            }
+            if (!near) {
+                saved.remove(shipId, savedPortal);
+            }
         }
-        if (SUPPRESSED_UNTIL_CLEAR.contains(shipId)) {
+
+        if (portals.isEmpty() || SUPPRESSED_UNTIL_CLEAR.contains(shipId)) {
             return;
         }
 
-        Portal portal = enteredPortal(candidates, previousCenter, center);
-        if (portal == null) {
+        Portal handoffPortal = null;
+        for (Portal portal : portals) {
+            double[] range = cornerDistanceRange(portal, tightHull);
+            double minDist = range[0];
+            double maxDist = range[1];
+            boolean straddling = minDist < 0.0 && maxDist > 0.0;
+            boolean crossing = false;
+            if (maxDist < 0.0 && prevHull != null) {
+                double prevMax = cornerDistanceRange(portal, prevHull)[1];
+                crossing = prevMax >= 0.0;
+            }
+            if (straddling) {
+                saved.add(shipId, portal.getUUID());
+            } else if (!crossing) {
+                saved.remove(shipId, portal.getUUID());
+            }
+            if (crossing && handoffPortal == null) {
+                handoffPortal = portal;
+            }
+        }
+        if (handoffPortal == null) {
             return;
         }
         Long lastMove = LAST_MOVE_TICK.get(shipId);
         if (lastMove != null && tick - lastMove < COOLDOWN_TICKS) {
             return;
         }
-        ServerLevel destLevel = server.getLevel(portal.getDestDim());
+        ServerLevel destLevel = server.getLevel(handoffPortal.getDestDim());
         if (destLevel == null) {
             return;
         }
-        moveThroughPortal(level, destLevel, sub, portal, tick);
+        handOff(level, destLevel, container, sub, handoffPortal, saved, tick);
     }
 
-    private static void moveThroughPortal(ServerLevel level, ServerLevel destLevel, ServerSubLevel sub, Portal portal, long tick) {
+    /**
+     * Holds a reloaded straddling ship at its saved pose (zero velocity, body pinned) until every
+     * saved portal's destination has loaded the chunk under the mapped ship position, or a timeout.
+     */
+    private static void updateHold(
+        MinecraftServer server, ServerLevel level, ServerSubLevelContainer container, ServerSubLevel sub,
+        Hold hold, long tick, IPStraddleSavedSessions saved
+    ) {
+        UUID shipId = sub.getUniqueId();
+        AABB pinHull = hullAt(hold.pose());
+        List<Portal> portals = overlappingPortals(level, pinHull.inflate(1.0));
+        boolean anySavedPortalNear = false;
+        boolean ready = true;
+        for (UUID portalId : saved.portalsOf(shipId)) {
+            Portal found = null;
+            for (Portal portal : portals) {
+                if (portal.getUUID().equals(portalId)) {
+                    found = portal;
+                    break;
+                }
+            }
+            if (found == null) {
+                continue;
+            }
+            anySavedPortalNear = true;
+            ServerLevel dest = server.getLevel(found.getDestDim());
+            Vec3 pinPos = new Vec3(hold.pose().position().x(), hold.pose().position().y(), hold.pose().position().z());
+            Vec3 mapped = found.transformPoint(pinPos);
+            if (dest == null || !dest.isLoaded(BlockPos.containing(mapped.x, mapped.y, mapped.z))) {
+                ready = false;
+                break;
+            }
+        }
+        boolean timeout = tick - hold.startTick() > HOLD_MAX_TICKS;
+        if (!anySavedPortalNear || ready || timeout) {
+            HOLDING.remove(shipId);
+            if (!anySavedPortalNear) {
+                for (UUID portalId : saved.portalsOf(shipId)) {
+                    saved.remove(shipId, portalId);
+                }
+            }
+            LOGGER.info("[IPShipPortal] ship {} released from straddle load hold ({}), resuming at {}",
+                shipId, timeout && !ready ? "timeout" : "destination ready", toVec3(sub));
+            return;
+        }
+        try {
+            sub.logicalPose().set(hold.pose());
+            sub.updateLastPose();
+            PhysicsPipeline pipeline = container.physicsSystem().getPipeline();
+            pipeline.teleport(sub, hold.pose().position(), hold.pose().orientation());
+            pipeline.resetVelocity(sub);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] holding ship {} failed: {}", shipId, e.toString());
+        }
+    }
+
+    private static AABB hullAt(Pose3d pose) {
+        // The held pose is inside the portal opening; a small box around its position is enough to find nearby portals.
+        double x = pose.position().x();
+        double y = pose.position().y();
+        double z = pose.position().z();
+        return new AABB(x - 2.0, y - 2.0, z - 2.0, x + 2.0, y + 2.0, z + 2.0);
+    }
+
+    private static void handOff(
+        ServerLevel level, ServerLevel destLevel, ServerSubLevelContainer container, ServerSubLevel sub,
+        Portal portal, IPStraddleSavedSessions saved, long tick
+    ) {
         UUID shipId = sub.getUniqueId();
         Vec3 shipPos = toVec3(sub);
         Vec3 destPos = portal.transformPoint(shipPos);
         Quaterniond rotation = portalRotation(portal);
+
+        Vector3d linear = new Vector3d();
+        Vector3d angular = new Vector3d();
+        try {
+            RigidBodyHandle handle = RigidBodyHandle.of(sub);
+            if (handle != null) {
+                handle.getLinearVelocity(linear);
+                handle.getAngularVelocity(angular);
+            }
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] could not read ship {} velocity: {}", shipId, e.toString());
+        }
+        if (rotation != null) {
+            rotation.transform(linear);
+            rotation.transform(angular);
+        }
+        IPSableBridge.Velocity carried = new IPSableBridge.Velocity(linear, angular);
         LOGGER.info(
-            "[IPShipPortal] ship {} entered portal in {} -> {} at {} (one step){}",
-            shipId, level.dimension().identifier(), destLevel.dimension().identifier(), destPos,
-            rotation == null ? "" : " (turned)"
+            "[IPShipPortal] ship {} crossed portal plane in {} -> {} at {} (hand-off, velocity {})",
+            shipId, level.dimension().identifier(), destLevel.dimension().identifier(), destPos, linear
         );
         LAST_MOVE_TICK.put(shipId, tick);
         SUPPRESSED_UNTIL_CLEAR.add(shipId);
-        LAST_HULL_CENTER.remove(shipId);
-        try {
-            IPShipPortalSync.onShipLeftDimension(level.getServer(), shipId, level.dimension());
-        } catch (Throwable ignored) {
+        LAST_HULL.remove(shipId);
+        for (UUID portalId : saved.portalsOf(shipId)) {
+            saved.remove(shipId, portalId);
         }
+
         AttachedEntities attached = null;
         try {
             attached = collectAttachedEntities(level, sub);
@@ -200,24 +410,49 @@ public final class IPShipPortalTraversal {
                 }
             }
         }
-        IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation);
+        IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation, carried);
         if (moved == null) {
-            LOGGER.warn("[IPShipPortal] move failed for ship {}", shipId);
-        } else {
-            LOGGER.info("[IPShipPortal] ship {} arrived in {} at {} (plot-space shift {})",
-                shipId, destLevel.dimension().identifier(), toVec3(moved.sub()), moved.shift());
-            if (attached != null) {
-                try {
-                    moveAttachedEntities(level, destLevel, portal, attached, moved.shift());
-                } catch (Throwable e) {
-                    LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
-                }
+            LOGGER.warn("[IPShipPortal] hand-off failed for ship {}; it stays in {}", shipId, level.dimension().identifier());
+            return;
+        }
+        Vector3d arrivedVelocity = new Vector3d();
+        try {
+            RigidBodyHandle handle = RigidBodyHandle.of(moved.sub());
+            if (handle != null) {
+                handle.getLinearVelocity(arrivedVelocity);
             }
+        } catch (Throwable ignored) {
+        }
+        LOGGER.info("[IPShipPortal] ship {} arrived in {} at {} with velocity {} (plot-space shift {})",
+            shipId, destLevel.dimension().identifier(), toVec3(moved.sub()), arrivedVelocity, moved.shift());
+        if (attached != null) {
             try {
-                IPShipPortalSync.onShipArrived(destLevel, moved.sub());
-            } catch (Throwable ignored) {
+                moveAttachedEntities(level, destLevel, portal, attached, moved.shift());
+            } catch (Throwable e) {
+                LOGGER.warn("[IPShipPortal] moving entities with ship {} failed: {}", shipId, e.toString());
             }
         }
+        try {
+            IPShipPortalSync.onShipArrived(destLevel, moved.sub());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Minimum and maximum portal-plane distance over the eight corners of the hull. */
+    private static double[] cornerDistanceRange(Portal portal, AABB hull) {
+        double min = Double.MAX_VALUE;
+        double max = -Double.MAX_VALUE;
+        for (int i = 0; i < 8; i++) {
+            Vec3 corner = new Vec3(
+                (i & 1) == 0 ? hull.minX : hull.maxX,
+                (i & 2) == 0 ? hull.minY : hull.maxY,
+                (i & 4) == 0 ? hull.minZ : hull.maxZ
+            );
+            double d = portal.getDistanceToPlane(corner);
+            min = Math.min(min, d);
+            max = Math.max(max, d);
+        }
+        return new double[]{min, max};
     }
 
     private record AttachedEntities(
@@ -433,49 +668,6 @@ public final class IPShipPortalTraversal {
             result.add(portal);
         }
         return result;
-    }
-
-    private static @Nullable Portal enteredPortal(List<Portal> candidates, Vec3 previousCenter, Vec3 center) {
-        Vec3 step = center.subtract(previousCenter);
-        if (step.length() < STILL_EPSILON) {
-            return null;
-        }
-        Portal best = null;
-        double bestDot = 0.0;
-        for (Portal portal : candidates) {
-            // Cross only once the hull center is behind the portal plane (distance < 0). While the
-            // center is still in front, the sub-level straddles the portal and the client renders
-            // the part behind the plane through the portal view.
-            if (portal.getDistanceToPlane(center) >= 0.0
-                || portal.getDistanceToPlane(previousCenter) < 0.0) {
-                // Needs to cross the plane from the front side to the back side. Already being
-                // behind the plane means the ship is on the destination side and is leaving the
-                // portal, not entering it.
-                continue;
-            }
-            // The portal's content direction points from the source side into the destination.
-            Vec3 into = portal.transformPoint(center).subtract(portal.getDestPos())
-                .subtract(center.subtract(portal.getOriginPos())).normalize();
-            double dot = step.normalize().dot(into);
-            if (dot > 0.1 && dot > bestDot) {
-                bestDot = dot;
-                best = portal;
-            }
-        }
-        if (best == null) {
-            // Moving into the portal plane: use the portal normal pointing to the source side.
-            for (Portal portal : candidates) {
-                if (portal.getDistanceToPlane(center) >= 0.0
-                    || portal.getDistanceToPlane(previousCenter) < 0.0) {
-                    continue;
-                }
-                double side = portal.getNormal().scale(-1.0).dot(step);
-                if (side > 0.0) {
-                    return portal;
-                }
-            }
-        }
-        return best;
     }
 
     private static Quaterniond portalRotation(Portal portal) {
