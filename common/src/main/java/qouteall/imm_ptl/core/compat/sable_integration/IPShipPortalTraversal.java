@@ -113,6 +113,7 @@ public final class IPShipPortalTraversal {
         JOURNAL_SCANNED.clear();
         pauseServer = null;
         IPSableStraddleImages.clearState();
+        IPStraddleSeatProxies.clearState();
         IPShipPortalSync.reset();
     }
 
@@ -176,6 +177,11 @@ public final class IPShipPortalTraversal {
             IPSableStraddleImages.retainShips(seen);
         } catch (Throwable e) {
             LOGGER.warn("[IPShipPortal] pruning straddle images failed: {}", e.toString());
+        }
+        try {
+            IPStraddleSeatProxies.retainShips(seen);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] pruning seat proxies failed: {}", e.toString());
         }
     }
 
@@ -325,6 +331,11 @@ public final class IPShipPortalTraversal {
         } catch (Throwable e) {
             LOGGER.warn("[IPShipPortal] straddle image update failed for ship {}: {}", shipId, e.toString());
         }
+        try {
+            IPStraddleSeatProxies.update(level, sub, straddlingPortals, tick);
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] updating seat proxies failed for ship {}: {}", shipId, e.toString());
+        }
         if (!straddlingPortals.isEmpty()) {
             try {
                 carryStraddlingEntities(level, sub);
@@ -422,18 +433,13 @@ public final class IPShipPortalTraversal {
         UUID shipId = sub.getUniqueId();
         Vector3d current = new Vector3d(sub.logicalPose().position());
         Vector3d previous = STRADDLE_CARRY_POS.put(shipId, current);
-        if (previous == null) {
-            return;
-        }
-        double dx = current.x - previous.x;
-        double dy = current.y - previous.y;
-        double dz = current.z - previous.z;
-        if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < 1.0e-5) {
-            return;
-        }
+        double dx = previous == null ? 0.0 : current.x - previous.x;
+        double dy = previous == null ? 0.0 : current.y - previous.y;
+        double dz = previous == null ? 0.0 : current.z - previous.z;
+        boolean moved = Math.abs(dx) + Math.abs(dy) + Math.abs(dz) >= 1.0e-5;
         Set<UUID> carriedNow = new HashSet<>();
         CARRIED_BY_SHIP.put(shipId, carriedNow);
-        AABB hull = IPSableBridge.worldAabb(sub).inflate(0.9);
+        AABB hull = IPSableBridge.worldAabb(sub).inflate(1.5);
         for (Entity e : level.getAllEntities()) {
             if (e.isRemoved() || e instanceof Portal) {
                 continue;
@@ -458,11 +464,11 @@ public final class IPShipPortalTraversal {
                 }
             } catch (Throwable ignored) {
             }
-            if (tracked) {
-                continue;
-            }
             carriedNow.add(e.getUUID());
             CARRIED_RECENT.put(e.getUUID(), System.currentTimeMillis() + 1500L);
+            if (tracked || !moved) {
+                continue;
+            }
             double nx = e.getX() + dx;
             double ny = e.getY() + dy;
             double nz = e.getZ() + dz;
@@ -531,6 +537,7 @@ public final class IPShipPortalTraversal {
         STRADDLE_CARRY_POS.remove(shipId);
         CARRIED_BY_SHIP.remove(shipId);
         IPSableStraddleImages.removeShip(shipId);
+        IPStraddleSeatProxies.removeShip(shipId);
         for (UUID portalId : saved.portalsOf(shipId)) {
             saved.remove(shipId, portalId);
         }

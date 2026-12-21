@@ -151,6 +151,32 @@ public class PortalDebugCommands {
             }))
         );
         
+        builder.then(Commands
+            .literal("toggle_debug_overlay")
+            .executes(PortalCommand.requirePortalPermission(context -> {
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                /**{@link qouteall.imm_ptl.core.commands.ClientDebugCommand.RemoteCallables#toggleDebugOverlay()}*/
+                McRemoteProcedureCall.tellClientToInvoke(
+                    player,
+                    "qouteall.imm_ptl.core.commands.ClientDebugCommand.RemoteCallables.toggleDebugOverlay"
+                );
+                return 0;
+            }))
+        );
+        
+        builder.then(Commands
+            .literal("toggle_camera_type")
+            .executes(PortalCommand.requirePortalPermission(context -> {
+                ServerPlayer player = context.getSource().getPlayerOrException();
+                /**{@link qouteall.imm_ptl.core.commands.ClientDebugCommand.RemoteCallables#toggleCameraType()}*/
+                McRemoteProcedureCall.tellClientToInvoke(
+                    player,
+                    "qouteall.imm_ptl.core.commands.ClientDebugCommand.RemoteCallables.toggleCameraType"
+                );
+                return 0;
+            }))
+        );
+        
         builder.then(Commands.literal("profile")
             .then(Commands
                 .literal("set_lag_logging_threshold")

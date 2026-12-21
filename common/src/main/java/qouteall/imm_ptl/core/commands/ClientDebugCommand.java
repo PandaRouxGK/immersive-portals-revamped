@@ -843,6 +843,19 @@ public class ClientDebugCommand {
         public static void setNoFog(boolean cond) {
             IPGlobal.debugDisableFog = cond;
         }
+        
+        public static void toggleDebugOverlay() {
+            Minecraft mc = Minecraft.getInstance();
+            mc.debugEntries.toggleDebugOverlay();
+            CHelper.printChat("client debug overlay visible: " + mc.debugEntries.isOverlayVisible());
+        }
+        
+        public static void toggleCameraType() {
+            Minecraft mc = Minecraft.getInstance();
+            net.minecraft.client.CameraType next = mc.options.getCameraType().cycle();
+            mc.options.setCameraType(next);
+            CHelper.printChat("client camera type: " + next);
+        }
     }
     
     private static int setMaxPortalLayer(int m) {
