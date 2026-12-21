@@ -58,6 +58,8 @@ public final class IPStraddleSeatProxies {
     }
 
     private static final Map<Key, Proxy> PROXIES = new HashMap<>();
+    private static final Set<Key> HIDDEN_LOGGED = new HashSet<>();
+    private static final double MAPPED_VIEWER_RANGE = 96.0;
 
     private IPStraddleSeatProxies() {
     }
@@ -67,6 +69,7 @@ public final class IPStraddleSeatProxies {
             discardProxy(proxy);
         }
         PROXIES.clear();
+        HIDDEN_LOGGED.clear();
     }
 
     public static void removeShip(UUID shipId) {
@@ -77,6 +80,7 @@ public final class IPStraddleSeatProxies {
             }
             return false;
         });
+        HIDDEN_LOGGED.removeIf(k -> k.ship().equals(shipId));
     }
 
     public static void retainShips(Set<UUID> seen) {
@@ -126,6 +130,26 @@ public final class IPStraddleSeatProxies {
             if (destLevel == null) {
                 continue;
             }
+            // When a player is in the destination near this portal, the client draws the mapped
+            // hull geometry clipped to the portal window (IPSableCrossPortalRender). Hide the
+            // server proxy entities so the same rider is not shown twice.
+            if (hasDestinationViewer(destLevel, portal)) {
+                for (Entity source : candidates) {
+                    Key key = new Key(shipId, portal.getUUID(), source.getUUID());
+                    Proxy existing = PROXIES.remove(key);
+                    if (existing != null) {
+                        discardProxy(existing);
+                    }
+                    if (HIDDEN_LOGGED.add(key)) {
+                        LOGGER.info(
+                            "[IPShipPortal] seat proxy hidden for {} on ship {} via portal {}: destination viewer in {} near mapped render",
+                            source.getType().toString(), shipId, portal.getUUID(),
+                            destLevel.dimension().identifier()
+                        );
+                    }
+                }
+                continue;
+            }
             for (Entity source : candidates) {
                 Key key = new Key(shipId, portal.getUUID(), source.getUUID());
                 if (!isPartlyBehindOpening(portal, source)) {
@@ -167,6 +191,17 @@ public final class IPStraddleSeatProxies {
             }
             return false;
         });
+    }
+
+    private static boolean hasDestinationViewer(ServerLevel destLevel, Portal portal) {
+        Vec3 center = portal.getDestPos();
+        double maxSq = MAPPED_VIEWER_RANGE * MAPPED_VIEWER_RANGE;
+        for (ServerPlayer player : destLevel.players()) {
+            if (player != null && !player.isRemoved() && player.distanceToSqr(center) <= maxSq) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Entity createProxy(ServerLevel destLevel, Entity source) {

@@ -28,6 +28,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.portal.Portal;
 import org.joml.Vector2i;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
@@ -240,6 +243,39 @@ public final class IPShipPortalSync {
                     }
                 }
             }
+        }
+
+        // Destination-side viewers near the portal get the ship even if chunk-tracking has not
+        // registered the portal view yet (for example after a command teleport). The client
+        // then draws the mapped hull clipped to the portal window in the destination main view.
+        try {
+            MinecraftServer server = level.getServer();
+            AABB expanded = hull.inflate(1.0);
+            for (Portal portal : McHelper.getEntitiesNearby(
+                level, hull.getCenter(), Portal.class, Math.max(32.0, hull.getSize() + 16.0)
+            )) {
+                if (portal == null || portal.isRemoved() || !portal.isPortalValid()
+                    || portal instanceof qouteall.imm_ptl.core.portal.Mirror
+                    || portal.level() != level || !portal.getBoundingBox().intersects(expanded)) {
+                    continue;
+                }
+                ServerLevel destLevel = server.getLevel(portal.getDestDim());
+                if (destLevel == null) {
+                    continue;
+                }
+                Vec3 destPos = portal.getDestPos();
+                double maxSq = 96.0 * 96.0;
+                for (ServerPlayer player : destLevel.players()) {
+                    if (player == null || player.isRemoved() || player.distanceToSqr(destPos) > maxSq) {
+                        continue;
+                    }
+                    players.put(player.getUUID(), player);
+                    visibleByPlayer.computeIfAbsent(player.getUUID(), id -> new HashMap<>()).put(sub.getUniqueId(), sub);
+                    shipLevels.put(sub.getUniqueId(), level);
+                }
+            }
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] destination viewer scan failed: {}", e.toString());
         }
     }
 

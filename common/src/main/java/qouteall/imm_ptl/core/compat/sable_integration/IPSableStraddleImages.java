@@ -60,7 +60,11 @@ public final class IPSableStraddleImages {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final double POSITION_EPS = 1.0e-4;
     private static final double VELOCITY_EPS = 1.0e-3;
-    private static final double MAX_CORRECTION = 1.5;
+    private static final double MAX_CORRECTION = 0.5;
+    private static final double CONTACT_OFFSET = 0.01;
+    private static final double POSITION_SLOP = 0.03;
+    private static final double POSITION_GAIN = 0.5;
+    private static final long STATE_LOG_INTERVAL = 20;
     private static final int MAX_IMAGE_BOXES = 64;
 
     private static final Map<Key, Image> IMAGES = new HashMap<>();
@@ -84,7 +88,9 @@ public final class IPSableStraddleImages {
         SubLevelPhysicsSystem owner;
         boolean hadPose = false;
         final Vector3d gravity = new Vector3d();
+        final Vector3d pendingPos = new Vector3d();
         long lastContactLogTick = -1000;
+        long lastStateLogTick = -1000;
         int lastBoxCount = -1;
     }
 
@@ -264,37 +270,75 @@ public final class IPSableStraddleImages {
 
         if (bestDeltaPos == null) {
             CONTACT_LOGGED.remove(key);
+            image.pendingPos.zero();
             return;
         }
-        if (bestDeltaPos.length() > MAX_CORRECTION) {
-            bestDeltaPos.mul(MAX_CORRECTION / bestDeltaPos.length());
-        }
-        Vector3d srcCorrection = rotate(inverse, new Vector3d(bestDeltaPos));
+        Vector3d rawSrcCorrection = rotate(inverse, new Vector3d(bestDeltaPos));
         Vector3d srcLinCorrection = rotate(inverse, new Vector3d(bestDeltaLinear));
         Vector3d srcAngCorrection = rotate(inverse, new Vector3d(bestDeltaAngular));
-        Vector3d srcRotCorrection = rotate(inverse, bestRotVec);
 
+        // Rapier-style contact skin: small resting penetrations stay below POSITION_SLOP and are carried by
+        // velocity feedback only. Larger penetration is corrected softly and the residual stays bounded,
+        // so source and destination image cannot drift apart or jump when the hull slows down.
+        image.pendingPos.add(rawSrcCorrection);
+        Vector3d applyPos = new Vector3d();
+        if (image.pendingPos.length() > POSITION_SLOP) {
+            applyPos.set(image.pendingPos);
+            Vector3d keep = new Vector3d(applyPos).normalize().mul(POSITION_SLOP);
+            applyPos.sub(keep).mul(POSITION_GAIN);
+            if (applyPos.length() > MAX_CORRECTION) {
+                applyPos.mul(MAX_CORRECTION / applyPos.length());
+            }
+            image.pendingPos.sub(applyPos);
+        }
+
+        boolean moved = applyPos.lengthSquared() > 1.0e-18;
+        boolean rotated = srcAngCorrection.lengthSquared() > 1.0e-10;
         try {
             PhysicsPipeline srcPipeline = srcContainer.physicsSystem().getPipeline();
-            Vector3d newPos = new Vector3d(sub.logicalPose().position()).add(srcCorrection);
-            Quaterniond newOrient = new Quaterniond(sub.logicalPose().orientation());
-            srcPipeline.teleport(sub, newPos, newOrient);
-            srcPipeline.addLinearAndAngularVelocity(sub, srcLinCorrection, srcAngCorrection);
-            srcPipeline.wakeUp(sub);
-            sub.logicalPose().position().set(newPos);
-            if (Math.abs(bestDeltaPos.x) + Math.abs(bestDeltaPos.y) + Math.abs(bestDeltaPos.z) > POSITION_EPS) {
-                // keep the source render/search pose in step with the corrected body
+            if (moved || rotated) {
+                Vector3d newPos = new Vector3d(sub.logicalPose().position()).add(applyPos);
+                Quaterniond newOrient = new Quaterniond(sub.logicalPose().orientation());
+                if (rotated) {
+                    newOrient.premul(new Quaterniond().rotationXYZ(
+                        srcAngCorrection.x * dt, srcAngCorrection.y * dt, srcAngCorrection.z * dt
+                    ));
+                }
+                srcPipeline.teleport(sub, newPos, newOrient);
+                sub.logicalPose().position().set(newPos);
+                sub.logicalPose().orientation().set(newOrient);
                 sub.updateBoundingBox();
             }
+            srcPipeline.addLinearAndAngularVelocity(sub, srcLinCorrection, srcAngCorrection);
+            srcPipeline.wakeUp(sub);
         } catch (Throwable e) {
             LOGGER.warn("[IPShipPortal] applying destination contact correction failed: {}", e.toString());
         }
-        boolean strongImpact = bestDeltaLinear.length() > 0.5 || bestDeltaPos.length() > 0.02;
+        boolean strongImpact = srcLinCorrection.length() > 0.5 || applyPos.length() > 0.05;
         if (CONTACT_LOGGED.add(key) || strongImpact || tick - image.lastContactLogTick >= 20) {
             image.lastContactLogTick = tick;
             LOGGER.info(
-                "[IPShipPortal] straddle image contact for ship {} via portal {}: {} of {} boxes touched, destination correction pos {} vel {}",
-                key.ship(), portal.getUUID(), contacts, image.boxes.size(), srcCorrection, srcLinCorrection
+                "[IPShipPortal] straddle image contact for ship {} via portal {}: {} of {} boxes touched, correction pos {} (raw {}) vel {} pending {}",
+                key.ship(), portal.getUUID(), contacts, image.boxes.size(),
+                applyPos, rawSrcCorrection, srcLinCorrection, image.pendingPos
+            );
+        }
+        if (tick - image.lastStateLogTick >= STATE_LOG_INTERVAL) {
+            image.lastStateLogTick = tick;
+            Vector3d srcPos = new Vector3d(sub.logicalPose().position());
+            Vector3d imgPos = new Vector3d();
+            Vector3d imgVel = new Vector3d();
+            if (!image.boxes.isEmpty() && image.boxes.get(0).box != null) {
+                try {
+                    image.boxes.get(0).box.updatePose();
+                    imgPos.set(image.boxes.get(0).box.getPose().position());
+                    destPipeline.getLinearVelocity(image.boxes.get(0).box, imgVel);
+                } catch (Throwable ignored) {
+                }
+            }
+            LOGGER.info(
+                "[IPShipPortal] straddle state ship {} via portal {}: source pos {} image pos {} source vel {} image vel {} pending {} corrected {}",
+                key.ship(), portal.getUUID(), srcPos, imgPos, sourceLinear, imgVel, image.pendingPos, moved
             );
         }
     }
@@ -307,12 +351,12 @@ public final class IPSableStraddleImages {
     private static void createImageForNextTick(
         Key key, ServerSubLevel sub, Portal portal, ServerSubLevelContainer destContainer, Image image
     ) {
-        destroyBoxes(image);
-        image.hadPose = false;
         Quaterniond rotation = portalRotation(portal);
         Quaterniond portalBasis = portalBasis(portal);
         List<DestBox> destBoxes = buildDestinationBoxes(sub, portal, rotation, portalBasis);
         if (destBoxes.isEmpty()) {
+            destroyBoxes(image);
+            image.hadPose = false;
             return;
         }
         if (destBoxes.size() > MAX_IMAGE_BOXES) {
@@ -348,14 +392,55 @@ public final class IPSableStraddleImages {
             SubLevelPhysicsSystem owner = destContainer.physicsSystem();
             PhysicsPipeline destPipeline = owner.getPipeline();
             Vector3d gravity = DimensionPhysicsData.getGravity(owner.getLevel());
+            boolean sameShape = image.owner == owner && image.hadPose && sameShape(image, destBoxes);
+            if (sameShape) {
+                // source -> image: keep the persistent destination boxes exactly at the mapped source
+                // pose and velocity before the next destination step, so both sides share one state.
+                for (int i = 0; i < destBoxes.size(); i++) {
+                    DestBox destBox = destBoxes.get(i);
+                    ImageBox imageBox = image.boxes.get(i);
+                    BoxPhysicsObject box = imageBox.box;
+                    if (box == null || !box.isActive()) {
+                        sameShape = false;
+                        break;
+                    }
+                    Vector3d pos = new Vector3d(destBox.center.x, destBox.center.y, destBox.center.z);
+                    destPipeline.teleport(box, pos, destBox.orientation);
+                    destPipeline.resetVelocity(box);
+                    destPipeline.addLinearAndAngularVelocity(box, mappedLinear, mappedAngular);
+                    destPipeline.wakeUp(box);
+                    box.updatePose();
+                    imageBox.startPos.set(pos);
+                    imageBox.startOrientation.set(destBox.orientation);
+                    imageBox.startLinear.set(mappedLinear);
+                    imageBox.startAngular.set(mappedAngular);
+                    imageBox.startPose.position().set(pos);
+                    imageBox.startPose.orientation().set(destBox.orientation);
+                }
+                if (sameShape) {
+                    image.gravity.set(gravity);
+                    image.hadPose = true;
+                    return;
+                }
+            }
+            destroyBoxes(image);
+            image.boxes.clear();
+            image.pendingPos.zero();
+            image.owner = owner;
             for (DestBox destBox : destBoxes) {
                 double volume = 8.0 * destBox.half.x * destBox.half.y * destBox.half.z;
                 double mass = Math.max(0.25, totalMass * volume / totalVolume);
                 Pose3d imagePose = new Pose3d();
                 imagePose.position().set(destBox.center.x, destBox.center.y, destBox.center.z);
                 imagePose.orientation().set(destBox.orientation);
-                BoxPhysicsObject box = new BoxPhysicsObject(imagePose, destBox.half, mass);
+                Vector3d halfWithSkin = new Vector3d(
+                    destBox.half.x + CONTACT_OFFSET,
+                    destBox.half.y + CONTACT_OFFSET,
+                    destBox.half.z + CONTACT_OFFSET
+                );
+                BoxPhysicsObject box = new BoxPhysicsObject(imagePose, halfWithSkin, mass);
                 owner.addObject(box);
+                destPipeline.resetVelocity(box);
                 destPipeline.addLinearAndAngularVelocity(box, mappedLinear, mappedAngular);
                 destPipeline.wakeUp(box);
                 ImageBox imageBox = new ImageBox();
@@ -367,14 +452,13 @@ public final class IPSableStraddleImages {
                 imageBox.startAngular.set(mappedAngular);
                 image.boxes.add(imageBox);
             }
-            image.owner = owner;
             image.gravity.set(gravity);
             image.hadPose = true;
             if (image.lastBoxCount != destBoxes.size()) {
                 image.lastBoxCount = destBoxes.size();
                 LOGGER.info(
-                    "[IPShipPortal] straddle image for ship {} via portal {}: {} destination boxes",
-                    key.ship(), portal.getUUID(), destBoxes.size()
+                    "[IPShipPortal] straddle image for ship {} via portal {}: {} destination boxes (contact offset {})",
+                    key.ship(), portal.getUUID(), destBoxes.size(), CONTACT_OFFSET
                 );
             }
         } catch (Throwable e) {
@@ -624,6 +708,32 @@ public final class IPSableStraddleImages {
             boxes.add(new LocalBox(x1, y1, z1, x2, y2, z2));
         }
         return boxes;
+    }
+
+    /** Same clipped box count and half extents means the persistent boxes can be teleported instead of rebuilt. */
+    private static boolean sameShape(Image image, List<DestBox> destBoxes) {
+        if (image.boxes.size() != destBoxes.size()) {
+            return false;
+        }
+        for (int i = 0; i < destBoxes.size(); i++) {
+            ImageBox imageBox = image.boxes.get(i);
+            DestBox destBox = destBoxes.get(i);
+            if (imageBox.box == null || !imageBox.box.isActive()) {
+                return false;
+            }
+            Vector3d half = new Vector3d(imageBox.box.getHalfExtents());
+            if (Math.abs(half.x - (destBox.half.x + CONTACT_OFFSET)) > 1.0e-3
+                || Math.abs(half.y - (destBox.half.y + CONTACT_OFFSET)) > 1.0e-3
+                || Math.abs(half.z - (destBox.half.z + CONTACT_OFFSET)) > 1.0e-3) {
+                return false;
+            }
+            Quaterniond oldOrient = new Quaterniond(imageBox.startOrientation);
+            double dot = Math.abs(oldOrient.dot(destBox.orientation));
+            if (dot < 0.9999) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void destroy(Key key, Image image) {
