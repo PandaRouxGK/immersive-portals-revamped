@@ -28,6 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.slf4j.Logger;
 import qouteall.imm_ptl.core.portal.Portal;
 
@@ -86,6 +87,13 @@ public final class IPSableStraddleImages {
     private static final Map<Key, Image> IMAGES = new HashMap<>();
     /** Sessions that had a contact correction recently, for the contact log. */
     private static final Set<Key> CONTACT_LOGGED = new HashSet<>();
+    /** Impulses requested on source bodies before the source physics step, per ship. */
+    private static final Map<UUID, SourceImpulse> PENDING_SOURCE_IMPULSES = new HashMap<>();
+
+    private static final class SourceImpulse {
+        final Vector3d linear = new Vector3d();
+        final Vector3d angular = new Vector3d();
+    }
 
     private record Key(UUID ship, UUID portal) {
     }
@@ -112,6 +120,10 @@ public final class IPSableStraddleImages {
         final Vector3d lastSourceAngular = new Vector3d();
         final Vector3d restSourcePos = new Vector3d();
         final Quaterniond restSourceOrientation = new Quaterniond();
+        // Velocity delta forwarded to the destination boxes in addition to the source velocity
+        // (the part of a source impulse swallowed by a source collision in the same tick).
+        final Vector3d impulseExtraLinear = new Vector3d();
+        final Vector3d impulseExtraAngular = new Vector3d();
         long lastContactLogTick = -1000;
         long lastStateLogTick = -1000;
         int lastBoxCount = -1;
@@ -147,9 +159,47 @@ public final class IPSableStraddleImages {
         }
         IMAGES.clear();
         CONTACT_LOGGED.clear();
+        PENDING_SOURCE_IMPULSES.clear();
+    }
+
+    /**
+     * Called by the Sable RigidBodyHandle mixin at the start of an external impulse application.
+     * Sable impulses are in sub-level local space; convert them to world velocity deltas so they
+     * can be mapped through the portal to the destination image.
+     */
+    public static void onSourceImpulse(ServerSubLevel sub, Vector3dc localImpulse, Vector3dc localTorque) {
+        if (sub == null || localImpulse == null) {
+            return;
+        }
+        try {
+            UUID shipId = sub.getUniqueId();
+            Quaterniond orientation = new Quaterniond(sub.logicalPose().orientation());
+            double mass = 1.0;
+            try {
+                if (sub.getMassTracker() != null && sub.getMassTracker().getMass() > 1.0e-6) {
+                    mass = sub.getMassTracker().getMass();
+                }
+            } catch (Throwable ignored) {
+            }
+            Vector3d deltaLinear = orientation.transform(new Vector3d(localImpulse)).div(mass);
+            Vector3d deltaAngular = new Vector3d();
+            if (localTorque != null && localTorque.lengthSquared() > 1.0e-12) {
+                try {
+                    Vector3d localAngular = sub.getMassTracker().getInverseInertiaTensor()
+                        .transform(new Vector3d(localTorque), new Vector3d());
+                    orientation.transform(localAngular, deltaAngular);
+                } catch (Throwable ignored) {
+                }
+            }
+            SourceImpulse pending = PENDING_SOURCE_IMPULSES.computeIfAbsent(shipId, id -> new SourceImpulse());
+            pending.linear.add(deltaLinear);
+            pending.angular.add(deltaAngular);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void removeShip(UUID shipId) {
+        PENDING_SOURCE_IMPULSES.remove(shipId);
         IMAGES.entrySet().removeIf(entry -> {
             if (entry.getKey().ship().equals(shipId)) {
                 destroyBoxes(entry.getValue());
@@ -169,6 +219,7 @@ public final class IPSableStraddleImages {
         java.util.List<Portal> straddling, long tick
     ) {
         UUID shipId = sub.getUniqueId();
+        SourceImpulse pendingSourceImpulse = PENDING_SOURCE_IMPULSES.get(shipId);
         Set<Key> alive = new HashSet<>();
         for (Portal portal : straddling) {
             Key key = new Key(shipId, portal.getUUID());
@@ -183,13 +234,14 @@ public final class IPSableStraddleImages {
             }
             Image image = IMAGES.get(key);
             if (image != null) {
-                stepSession(key, level, container, sub, portal, destLevel, destContainer, image, tick);
+                stepSession(key, level, container, sub, portal, destLevel, destContainer, image, tick, pendingSourceImpulse);
             } else {
                 IMAGES.put(key, new Image());
             }
             Image current = IMAGES.get(key);
             createImageForNextTick(key, sub, portal, destContainer, current);
         }
+        PENDING_SOURCE_IMPULSES.remove(shipId);
         IMAGES.entrySet().removeIf(entry -> {
             if (entry.getKey().ship().equals(shipId) && !alive.contains(entry.getKey())) {
                 destroyBoxes(entry.getValue());
@@ -202,7 +254,8 @@ public final class IPSableStraddleImages {
 
     private static void stepSession(
         Key key, ServerLevel srcLevel, ServerSubLevelContainer srcContainer, ServerSubLevel sub,
-        Portal portal, ServerLevel destLevel, ServerSubLevelContainer destContainer, Image image, long tick
+        Portal portal, ServerLevel destLevel, ServerSubLevelContainer destContainer, Image image, long tick,
+        SourceImpulse pendingSourceImpulse
     ) {
         if (image.boxes.isEmpty() || !image.hadPose) {
             return;
@@ -221,49 +274,88 @@ public final class IPSableStraddleImages {
             : new Vector3d(0, 1, 0);
         Vector3d expectedGravityDelta = new Vector3d(sourceGravity).mul(dt);
 
-        // Source -> image impulses: any velocity jump that is not gravity or our own previous contact
-        // correction is an impulse given to the source body. Gravity is removed only when the measured
-        // delta actually follows gravity (a body supported by source blocks reports zero gravity delta).
-        // The impulse is logged and (after wake-up when the image was resting) copied to the
-        // destination boxes by createImageForNextTick.
+        // Source -> image impulses: measured velocity jumps after the source physics step, plus the
+        // impulse request captured by the Sable mixin before the source collision could cancel it.
+        // Gravity is removed only when the measured delta actually follows gravity (a body supported
+        // by source blocks reports zero gravity delta). The missing part (requested - measured) is
+        // forwarded to the destination boxes for the next step by createImageForNextTick.
+        Vector3d measuredExternalLinear = new Vector3d();
+        Vector3d measuredExternalAngular = new Vector3d();
         if (image.hadSourceVelocity) {
             Vector3d deltaLinear = new Vector3d(sourceLinear).sub(image.lastSourceLinear);
             double gravityProjection = deltaLinear.dot(expectedGravityDelta);
             if (gravityProjection > 0.5 * expectedGravityDelta.lengthSquared()) {
                 deltaLinear.sub(expectedGravityDelta);
             }
-            Vector3d externalLinear = deltaLinear;
-            Vector3d externalAngular = new Vector3d(sourceAngular).sub(image.lastSourceAngular);
-            if (externalLinear.length() > IMPULSE_LOG_THRESHOLD || externalAngular.length() > IMPULSE_LOG_THRESHOLD) {
+            measuredExternalLinear.set(deltaLinear);
+            measuredExternalAngular.set(sourceAngular).sub(image.lastSourceAngular);
+        }
+
+        Vector3d extraLinear = new Vector3d();
+        Vector3d extraAngular = new Vector3d();
+        boolean sourceBlockedImpulse = false;
+        if (pendingSourceImpulse != null
+            && (pendingSourceImpulse.linear.lengthSquared() > 1.0e-12
+                || pendingSourceImpulse.angular.lengthSquared() > 1.0e-12)) {
+            extraLinear.set(pendingSourceImpulse.linear);
+            extraAngular.set(pendingSourceImpulse.angular);
+            if (image.hadSourceVelocity) {
+                extraLinear.sub(measuredExternalLinear);
+                extraAngular.sub(measuredExternalAngular);
+            }
+            double requested = pendingSourceImpulse.linear.length();
+            double measured = image.hadSourceVelocity ? measuredExternalLinear.length() : 0.0;
+            sourceBlockedImpulse = requested > 0.05 && measured < 0.5 * requested;
+            if (requested > IMPULSE_LOG_THRESHOLD
+                || pendingSourceImpulse.angular.length() > IMPULSE_LOG_THRESHOLD
+                || extraLinear.length() > IMPULSE_LOG_THRESHOLD
+                || extraAngular.length() > IMPULSE_LOG_THRESHOLD) {
                 LOGGER.info(
-                    "[IPShipPortal] source impulse for ship {} via portal {}: source delta vel {} delta angular {} passed to image (resting {})",
-                    key.ship(), portal.getUUID(), externalLinear, externalAngular, image.resting
+                    "[IPShipPortal] source impulse for ship {} via portal {}: pre-collision request delta vel {} delta angular {} measured {} missing {} -> passed to image (blocked by source collision {}, resting {})",
+                    key.ship(), portal.getUUID(), pendingSourceImpulse.linear, pendingSourceImpulse.angular,
+                    measuredExternalLinear, extraLinear, sourceBlockedImpulse, image.resting
                 );
             }
-            if (image.resting) {
-                double upwardSpeed = sourceLinear.dot(sourceUp);
-                Vector3d tangential = new Vector3d(sourceLinear)
-                    .sub(new Vector3d(sourceUp).mul(upwardSpeed));
-                boolean wake = tangential.length() > WAKE_LINEAR_SPEED
-                    || upwardSpeed > WAKE_UPWARD_SPEED
-                    || sourceAngular.length() > WAKE_ANGULAR_SPEED;
-                if (!wake) {
-                    Vector3d poseDelta = new Vector3d(sub.logicalPose().position()).sub(image.restSourcePos);
-                    Vector3d poseUp = new Vector3d(sourceUp).mul(poseDelta.dot(sourceUp));
-                    Vector3d poseHoriz = new Vector3d(poseDelta).sub(poseUp);
-                    if (poseHoriz.length() > WAKE_POSITION_HORIZONTAL
-                        || poseUp.length() > WAKE_POSITION_VERTICAL
-                        || Math.abs(new Quaterniond(sub.logicalPose().orientation()).dot(image.restSourceOrientation)) < 0.99995) {
-                        wake = true;
-                    }
+        } else if (image.hadSourceVelocity
+            && (measuredExternalLinear.length() > IMPULSE_LOG_THRESHOLD
+                || measuredExternalAngular.length() > IMPULSE_LOG_THRESHOLD)) {
+            LOGGER.info(
+                "[IPShipPortal] source impulse for ship {} via portal {}: source delta vel {} delta angular {} passed to image (resting {})",
+                key.ship(), portal.getUUID(), measuredExternalLinear, measuredExternalAngular, image.resting
+            );
+        }
+        image.impulseExtraLinear.set(extraLinear);
+        image.impulseExtraAngular.set(extraAngular);
+        Vector3d effectiveLinear = new Vector3d(sourceLinear).add(extraLinear);
+        Vector3d effectiveAngular = new Vector3d(sourceAngular).add(extraAngular);
+
+        if (image.resting && image.hadSourceVelocity) {
+            double upwardSpeed = effectiveLinear.dot(sourceUp);
+            Vector3d tangential = new Vector3d(effectiveLinear)
+                .sub(new Vector3d(sourceUp).mul(upwardSpeed));
+            boolean wake = tangential.length() > WAKE_LINEAR_SPEED
+                || upwardSpeed > WAKE_UPWARD_SPEED
+                || effectiveAngular.length() > WAKE_ANGULAR_SPEED;
+            if (!wake) {
+                Vector3d poseDelta = new Vector3d(sub.logicalPose().position()).sub(image.restSourcePos);
+                Vector3d poseUp = new Vector3d(sourceUp).mul(poseDelta.dot(sourceUp));
+                Vector3d poseHoriz = new Vector3d(poseDelta).sub(poseUp);
+                if (poseHoriz.length() > WAKE_POSITION_HORIZONTAL
+                    || poseUp.length() > WAKE_POSITION_VERTICAL
+                    || Math.abs(new Quaterniond(sub.logicalPose().orientation()).dot(image.restSourceOrientation)) < 0.99995) {
+                    wake = true;
                 }
-                if (wake) {
-                    wakeRest(key, portal, destPipeline, image, sourceLinear, sourceAngular, tick);
-                    return;
-                }
-                holdRest(key, portal, srcContainer, sub, destPipeline, image, tick, sourceLinear, sourceAngular);
+            }
+            if (wake) {
+                wakeRest(key, portal, destPipeline, image, effectiveLinear, effectiveAngular, tick);
+                // Keep the measured source velocity as the reference for the next tick; the
+                // forwarded impulse lives in impulseExtra* for createImageForNextTick.
+                image.lastSourceLinear.set(sourceLinear);
+                image.lastSourceAngular.set(sourceAngular);
                 return;
             }
+            holdRest(key, portal, srcContainer, sub, destPipeline, image, tick, sourceLinear, sourceAngular);
+            return;
         }
 
         // Compare every image box against the trajectory it would follow with no destination contact
@@ -476,6 +568,8 @@ public final class IPSableStraddleImages {
         image.resting = true;
         image.restTicks = 0;
         image.pendingPos.zero();
+        image.impulseExtraLinear.zero();
+        image.impulseExtraAngular.zero();
         image.restSourcePos.set(sub.logicalPose().position());
         image.restSourceOrientation.set(sub.logicalPose().orientation());
         try {
@@ -513,6 +607,7 @@ public final class IPSableStraddleImages {
         image.resting = false;
         image.restTicks = 0;
         image.pendingPos.zero();
+        // Keep impulseExtra* for createImageForNextTick so the wake carries the impulse.
         for (ImageBox imageBox : image.boxes) {
             BoxPhysicsObject box = imageBox.box;
             if (box != null && box.isActive()) {
@@ -578,6 +673,8 @@ public final class IPSableStraddleImages {
             LOGGER.warn("[IPShipPortal] holding straddle rest failed: {}", e.toString());
         }
         image.pendingPos.zero();
+        image.impulseExtraLinear.zero();
+        image.impulseExtraAngular.zero();
         image.lastSourceLinear.zero();
         image.lastSourceAngular.zero();
         image.hadSourceVelocity = true;
@@ -663,8 +760,8 @@ public final class IPSableStraddleImages {
             }
         } catch (Throwable ignored) {
         }
-        Vector3d mappedLinear = rotate(rotation, new Vector3d(sourceLinear));
-        Vector3d mappedAngular = rotate(rotation, new Vector3d(sourceAngular));
+        Vector3d mappedLinear = rotate(rotation, new Vector3d(sourceLinear).add(image.impulseExtraLinear));
+        Vector3d mappedAngular = rotate(rotation, new Vector3d(sourceAngular).add(image.impulseExtraAngular));
 
         try {
             SubLevelPhysicsSystem owner = destContainer.physicsSystem();
@@ -1053,6 +1150,7 @@ public final class IPSableStraddleImages {
 
     /** Removes images of ships that no longer exist in any level. */
     public static void retainShips(Set<UUID> seen) {
+        PENDING_SOURCE_IMPULSES.keySet().removeIf(shipId -> !seen.contains(shipId));
         IMAGES.entrySet().removeIf(entry -> {
             if (!seen.contains(entry.getKey().ship())) {
                 destroyBoxes(entry.getValue());

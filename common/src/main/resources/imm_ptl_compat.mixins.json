@@ -30,6 +30,7 @@
   "mixins": [
     "create.MixinCarriageDimensionalDismount",
     "cardinal_comp.MixinCardinalCompComponentKey",
+    "sable.MixinSableImpulseCapture",
     "polymer.MixinPolymerImmersivePortalsUtils",
     "polymer.MixinPolymerCoreImmersivePortalsUtils"
   ],
