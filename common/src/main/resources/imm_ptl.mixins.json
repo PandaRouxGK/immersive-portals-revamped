@@ -16,6 +16,7 @@
     "common.MixinServerLevel",
     "common.MixinServerPlayerEntity_MA",
     "common.chunk_sync.IEChunkMap_Accessor",
+    "common.chunk_sync.IPChunkMapAccessor",
     "common.chunk_sync.IEDistanceManager",
     "common.chunk_sync.IEServerCommonPacketListenerImpl",
     "common.chunk_sync.MixinChunkHolder",

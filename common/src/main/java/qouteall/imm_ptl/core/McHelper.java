@@ -550,6 +550,7 @@ public class McHelper {
         Validate.isTrue(chunkZEnd - chunkZStart < 1000, "range too big");
         
         EntityTypeTest<Entity, T> typeFilter = EntityTypeTest.forClass(entityClass);
+        entityLookup = qouteall.imm_ptl.core.compat.sable_integration.McHelperPatchHelper.unwrapGetter(entityLookup);
         
         // Revamped: a level whose entity getter is wrapped by another mod (e.g. Sable) has no
         // IP section storage to walk; ask the getter for the same chunk range instead.
