@@ -123,6 +123,11 @@ public class IntrinsicPortalGeneration {
         if (!dimensionCorrect) {
             return false;
         }
+
+        // Immersive Aeronautics: no portal from a Sable ship's plot coordinates
+        if (!qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.mayGenerateFrom(world, firePos, null)) {
+            return false;
+        }
         
         Optional<PortalShape> newPortal = PortalShape.findEmptyPortalShape(world, firePos, Direction.Axis.X);
         

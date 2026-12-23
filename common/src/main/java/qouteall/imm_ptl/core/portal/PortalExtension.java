@@ -260,7 +260,11 @@ public class PortalExtension {
             parallelPortalId = null;
             needsUpdate = true;
         }
-        
+
+        // Immersive Aeronautics: a ship portal's holder moves the portals of its cluster that were not loaded when
+        // it left its ship, once they are linked (finding a link moves nothing)
+        qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.rectifyWhenLinked(portal);
+
         if (needsUpdate) {
             portal.reloadAndSyncToClient();
         }

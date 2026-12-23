@@ -22,6 +22,7 @@ import qouteall.imm_ptl.core.miscellaneous.GcMonitor;
 import qouteall.imm_ptl.core.network.ImmPtlNetworkConfig;
 import qouteall.imm_ptl.core.network.ImmPtlNetworking;
 import qouteall.imm_ptl.core.network.PacketRedirection;
+import qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck;
 import qouteall.imm_ptl.core.platform_specific.IPConfig;
 import qouteall.imm_ptl.core.platform_specific.IPPlatform;
 import qouteall.imm_ptl.core.platform_specific.O_O;
@@ -99,8 +100,16 @@ public class IPModMain {
         BlockManipulationServer.init();
         
         IPPlatform.get().registerCommands(
-            (dispatcher, ctx, environment) -> PortalCommand.register(dispatcher, ctx)
+            (dispatcher, ctx, environment) -> {
+                PortalCommand.register(dispatcher, ctx);
+                if (EarlyPlatformCheck.isModLoaded("sable")) {
+                    qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalCommand.register(dispatcher);
+                }
+            }
         );
+        if (EarlyPlatformCheck.isModLoaded("sable")) {
+            qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalAnchors.init();
+        }
         SubCommandArgumentType.init();
         TimingFunctionArgumentType.init();
         AxisArgumentType.init();

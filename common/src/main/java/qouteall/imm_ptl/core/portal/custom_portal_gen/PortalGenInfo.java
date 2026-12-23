@@ -87,6 +87,8 @@ public class PortalGenInfo {
         EntityType<T> entityType
     ) {
         T f1 = createTemplatePortal(entityType);
+        // Immersive Aeronautics: a frame on a Sable ship: the portal starts at the ship's world pose
+        Object shipMount = qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.beforePairDerived(f1, fromShape);
         
         T f2 = PortalManipulation.createFlippedPortal(f1, entityType);
         
@@ -109,6 +111,8 @@ public class PortalGenInfo {
         McHelper.spawnServerEntity(f2);
         McHelper.spawnServerEntity(t1);
         McHelper.spawnServerEntity(t2);
+        // Immersive Aeronautics: and is then mounted on the ship
+        qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.afterPairSpawned(f1, shipMount);
         
         return (new BreakablePortalEntity[]{f1, f2, t1, t2});
     }

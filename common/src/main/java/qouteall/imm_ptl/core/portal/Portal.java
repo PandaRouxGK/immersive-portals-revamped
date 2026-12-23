@@ -160,6 +160,12 @@ public class Portal extends Entity implements
     
     @Nullable
     public String portalTag;
+
+    /**
+     * Ship-mounted portals: a holder that left a ship while part of its cluster was not loaded; the cluster is
+     * rectified once all links are resolved (see IPShipPortalAnchors.rectifyWhenLinked).
+     */
+    public boolean ip_rectifyWhenLinked = false;
     
     /**
      * Non-global portals are normal entities,
@@ -367,6 +373,15 @@ public class Portal extends Entity implements
         
         animation.readFromTag(compoundTag);
         
+        // ship-mounted portals: adopt 3.x's key, then read our flag
+        if (compoundTag.contains("immersive_portals_revamped:rectifyWhenLinked")) {
+            if (!compoundTag.contains("ip_aeronautics:rectifyWhenLinked")) {
+                compoundTag.putBoolean("ip_aeronautics:rectifyWhenLinked",
+                    compoundTag.getBooleanOr("immersive_portals_revamped:rectifyWhenLinked", false));
+            }
+        }
+        ip_rectifyWhenLinked = compoundTag.getBooleanOr("ip_aeronautics:rectifyWhenLinked", false);
+        
         READ_PORTAL_DATA_SIGNAL.invoker().accept(this, compoundTag);
         
         updateCache();
@@ -437,6 +452,10 @@ public class Portal extends Entity implements
         }
         
         animation.writeToTag(compoundTag);
+        
+        if (ip_rectifyWhenLinked) {
+            compoundTag.putBoolean("ip_aeronautics:rectifyWhenLinked", true);
+        }
         
         WRITE_PORTAL_DATA_SIGNAL.invoker().accept(this, compoundTag);
         
@@ -1760,8 +1779,11 @@ public class Portal extends Entity implements
     public void acceptDataSync(Vec3 pos, CompoundTag customData) {
         PortalState oldState = getPortalState();
         
+        // Immersive Aeronautics: a ship portal's holder that loses a ship mount moves its cluster to its new state
+        int shipMountsBefore = qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.shipMountCount(this);
         setPos(pos);
         readAdditionalSaveDataTag(customData);
+        qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.afterClientSync(this, shipMountsBefore);
         
         if (animation.defaultAnimation.durationTicks > 0) {
             animation.defaultAnimation.startClientDefaultAnimation(this, oldState);

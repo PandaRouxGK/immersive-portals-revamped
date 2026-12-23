@@ -119,7 +119,7 @@ public class PortalWandInteraction {
         }
     }
     
-    private static void handleFinishPortalCreation(ServerPlayer player, ProtoPortal protoPortal) {
+    public static void handleFinishPortalCreation(ServerPlayer player, ProtoPortal protoPortal) {
         Validate.isTrue(protoPortal.firstSide != null);
         Validate.isTrue(protoPortal.secondSide != null);
         
