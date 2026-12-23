@@ -27,6 +27,8 @@ import org.joml.Vector3fc;
  *     crosses the extracted state. Model/block/item nodes are passed through to the vanilla collector.</li>
  * </ul>
  * When a backend lands, replace only the matching method here; callers stay unchanged.
+ * TODO Iris: hook the real {@code IrisPortalRenderer} portal view (shader pack pipeline), add shadow-pass detection
+ * and {@code RenderPipelines} access for the near-ship scissor/translucent pass; Iris is not in the test instance.
  */
 public final class IPStraddleRenderHooks {
     private IPStraddleRenderHooks() {
