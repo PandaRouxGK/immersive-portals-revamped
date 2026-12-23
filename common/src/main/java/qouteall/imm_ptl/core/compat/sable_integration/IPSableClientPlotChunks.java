@@ -194,7 +194,7 @@ public final class IPSableClientPlotChunks {
                 List<LevelChunk> chunks = new ArrayList<>();
                 for (int x = min.x(); x <= max.x(); x++) {
                     for (int z = min.z(); z <= max.z(); z++) {
-                        LevelChunk chunk = map.get(new ChunkPos(x, z));
+                        LevelChunk chunk = map.get(ChunkPos.pack(x, z));
                         if (chunk != null) {
                             chunks.add(chunk);
                         }
