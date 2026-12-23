@@ -59,8 +59,8 @@ public final class IPSableCompatHelper {
     public static boolean isRidingOnShip(Entity entity) {
         Entity vehicle = entity.getVehicle();
         // a seat proxy carries its rider through the portal with a straddling ship's seat (IPStraddleSeats)
-        // TODO(sable_straddle): also check IPSeatProxies.isProxy(vehicle) once that package is ported
-        return vehicle != null && isPlotSpacePosition(vehicle.getX(), vehicle.getZ());
+        return vehicle != null && (isPlotSpacePosition(vehicle.getX(), vehicle.getZ())
+            || qouteall.imm_ptl.core.compat.sable_straddle.IPSeatProxies.isProxy(vehicle));
     }
 
     /**
