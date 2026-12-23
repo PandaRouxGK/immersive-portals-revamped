@@ -133,14 +133,16 @@ public final class IPShipPortalJournal {
         if (dstContainer == null) {
             return;
         }
-        if (dstContainer.getSubLevel(subUuid) != null) {
+        if (dstContainer.getSubLevel(subUuid) != null
+            || dstContainer.getHoldingChunkMap().getHoldingSubLevel(subUuid) != null) {
             tryDelete(file);
             return;
         }
         ServerLevel srcLevel = server.getLevel(ResourceKey.create(Registries.DIMENSION, srcDim));
         if (srcLevel != null) {
             ServerSubLevelContainer srcContainer = SubLevelContainer.getContainer(srcLevel);
-            if (srcContainer != null && srcContainer.getSubLevel(subUuid) != null) {
+            if (srcContainer != null && (srcContainer.getSubLevel(subUuid) != null
+                || srcContainer.getHoldingChunkMap().getHoldingSubLevel(subUuid) != null)) {
                 tryDelete(file);
                 return;
             }

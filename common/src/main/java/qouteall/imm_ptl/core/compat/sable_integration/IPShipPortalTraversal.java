@@ -545,10 +545,23 @@ public final class IPShipPortalTraversal {
         UUID shipId = sub.getUniqueId();
         Vec3 shipPos = toVec3(sub);
         Vec3 destPos = portal.transformPoint(shipPos);
-        if (isFloorPortal(portal)) {
-            destPos = clearFloorArrival(portal, destPos, IPSableBridge.worldAabb(sub), destLevel);
-        }
+        AABB sourceHull = IPSableBridge.worldAabb(sub);
         Quaterniond rotation = portalRotation(portal);
+
+        // Find room for the hull next to the destination portal (as IP Revamped does): a ship that
+        // arrives inside terrain or another ship sinks through the world and Sable deletes it.
+        Vec3 clearPos = findClearArrival(destLevel, shipId, sourceHull, destPos, portal);
+        if (clearPos == null) {
+            LOGGER.info("[IPShipPortal] no room for ship {} on the far side of portal {} in {}; crossing refused",
+                shipId, portal.getUUID(), destLevel.dimension().identifier());
+            LAST_MOVE_TICK.put(shipId, tick);
+            pushBackOutOfPortal(sub, portal);
+            return;
+        }
+        if (!clearPos.equals(destPos)) {
+            LOGGER.info("[IPShipPortal] arrival clearance moved ship {} from {} to {}", shipId, destPos, clearPos);
+        }
+        destPos = clearPos;
 
         Vector3d linear = new Vector3d();
         Vector3d angular = new Vector3d();
@@ -570,16 +583,8 @@ public final class IPShipPortalTraversal {
             "[IPShipPortal] ship {} crossed portal plane in {} -> {} at {} (hand-off, velocity {})",
             shipId, level.dimension().identifier(), destLevel.dimension().identifier(), destPos, linear
         );
-        LAST_MOVE_TICK.put(shipId, tick);
-        SUPPRESSED_UNTIL_CLEAR.add(shipId);
-        LAST_HULL.remove(shipId);
-        STRADDLE_CARRY_POS.remove(shipId);
-        CARRIED_BY_SHIP.remove(shipId);
         IPSableStraddleImages.removeShip(shipId);
         IPStraddleSeatProxies.removeShip(shipId);
-        for (UUID portalId : saved.portalsOf(shipId)) {
-            saved.remove(shipId, portalId);
-        }
 
         AttachedEntities attached = null;
         try {
@@ -599,8 +604,18 @@ public final class IPShipPortalTraversal {
         }
         IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation, carried);
         if (moved == null) {
-            LOGGER.warn("[IPShipPortal] hand-off failed for ship {}; it stays in {}", shipId, level.dimension().identifier());
+            LOGGER.warn("[IPShipPortal] hand-off failed for ship {}; it stays in {} and is pushed back", shipId, level.dimension().identifier());
+            LAST_MOVE_TICK.put(shipId, tick);
+            pushBackOutOfPortal(sub, portal);
             return;
+        }
+        LAST_MOVE_TICK.put(shipId, tick);
+        SUPPRESSED_UNTIL_CLEAR.add(shipId);
+        LAST_HULL.remove(shipId);
+        STRADDLE_CARRY_POS.remove(shipId);
+        CARRIED_BY_SHIP.remove(shipId);
+        for (UUID portalId : saved.portalsOf(shipId)) {
+            saved.remove(shipId, portalId);
         }
         Vector3d arrivedVelocity = new Vector3d();
         try {
@@ -640,11 +655,14 @@ public final class IPShipPortalTraversal {
     }
 
     /**
-     * After a floor portal maps the hull, its box can sit inside the destination ground (the ground is
-     * right behind the destination plane). Lift it along world up until it clears solid blocks, as IP
-     * pushes a teleported entity out of the destination floor.
+     * Finds room for the hull next to the destination portal, following IP Revamped's arrival clearance:
+     * the mapped hull must overlap no terrain, no portal and no other ship. Positions are searched outwards from
+     * the portal, up, sideways and a little down (never back towards the portal), preferring the cheapest offset.
+     * Returns null when nothing in reach is clear; the caller then refuses the crossing.
      */
-    private static Vec3 clearFloorArrival(Portal portal, Vec3 destPos, AABB srcHull, ServerLevel destLevel) {
+    private static Vec3 findClearArrival(
+        ServerLevel destLevel, UUID shipId, AABB srcHull, Vec3 destPos, Portal portal
+    ) {
         double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, minZ = Double.MAX_VALUE;
         double maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
         for (int i = 0; i < 8; i++) {
@@ -659,25 +677,97 @@ public final class IPShipPortalTraversal {
             minZ = Math.min(minZ, mapped.z); maxZ = Math.max(maxZ, mapped.z);
         }
         AABB box = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
-        if (destLevel.noCollision(box)) {
+        if (!isArrivalBlocked(destLevel, box, shipId)) {
             return destPos;
         }
-        double step = 0.125;
-        for (int i = 1; i <= 160; i++) {
-            double dy = i * step;
-            if (destLevel.noCollision(box.move(0.0, dy, 0.0))) {
-                LOGGER.info("[IPShipPortal] floor arrival cleared upward by {} blocks", String.format("%.3f", dy));
-                return destPos.add(0.0, dy, 0.0);
+        Vec3 outDir = portal.getContentDirection();
+        double outLength = outDir.length();
+        if (outLength > 1.0e-6) {
+            outDir = outDir.scale(1.0 / outLength);
+        } else {
+            outDir = Vec3.ZERO;
+        }
+        final int reachSideways = 12;
+        final int reachUp = 24;
+        final int reachDown = 8;
+        Vec3 best = null;
+        double bestCost = Double.POSITIVE_INFINITY;
+        for (int dy = -reachDown; dy <= reachUp; dy++) {
+            for (int dx = -reachSideways; dx <= reachSideways; dx++) {
+                for (int dz = -reachSideways; dz <= reachSideways; dz++) {
+                    if (dx == 0 && dy == 0 && dz == 0) {
+                        continue;
+                    }
+                    double along = dx * outDir.x + dy * outDir.y + dz * outDir.z;
+                    if (along < -1.0) {
+                        continue;
+                    }
+                    double horizontal = Math.sqrt(dx * dx + dz * dz);
+                    double cost = (dy >= 0 ? dy : -2.0 * dy)
+                        + 1.5 * horizontal
+                        + Math.max(0.0, -along);
+                    if (cost >= bestCost) {
+                        continue;
+                    }
+                    AABB moved = box.move(dx, dy, dz);
+                    if (isArrivalBlocked(destLevel, moved, shipId)) {
+                        continue;
+                    }
+                    best = destPos.add(dx, dy, dz);
+                    bestCost = cost;
+                }
             }
         }
-        for (int i = 1; i <= 160; i++) {
-            double dy = -i * step;
-            if (destLevel.noCollision(box.move(0.0, dy, 0.0))) {
-                LOGGER.info("[IPShipPortal] floor arrival cleared downward by {} blocks", String.format("%.3f", -dy));
-                return destPos.add(0.0, dy, 0.0);
+        return best;
+    }
+
+    /** True when the mapped hull at {@code box} overlaps terrain, a portal or another ship in the destination. */
+    private static boolean isArrivalBlocked(ServerLevel destLevel, AABB box, UUID shipId) {
+        AABB probe = box.deflate(0.05);
+        if (!destLevel.noCollision(probe)) {
+            return true;
+        }
+        AABB grown = box.inflate(1.0);
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(destLevel);
+        if (container != null) {
+            for (ServerSubLevel other : container.getAllSubLevels()) {
+                if (other.isRemoved() || shipId.equals(other.getUniqueId())) {
+                    continue;
+                }
+                if (IPSableBridge.worldAabb(other).intersects(grown)) {
+                    return true;
+                }
             }
         }
-        return destPos;
+        for (Portal other : IPPortalLookup.touching(destLevel, grown, p -> true)) {
+            if (other.isRemoved() || !other.isPortalValid()) {
+                continue;
+            }
+            if (other.getBoundingBox().intersects(box)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Refused or failed crossing: removes the ship's velocity into the portal and pushes it back out. */
+    private static void pushBackOutOfPortal(ServerSubLevel sub, Portal portal) {
+        try {
+            RigidBodyHandle body = RigidBodyHandle.of(sub);
+            if (body == null) {
+                return;
+            }
+            Vec3 normal = portal.getNormal().normalize();
+            Vector3d linear = body.getLinearVelocity(new Vector3d());
+            double into = linear.x * normal.x + linear.y * normal.y + linear.z * normal.z;
+            double change = Math.max(0.0, -into) + 1.0;
+            Vector3d angular = body.getAngularVelocity(new Vector3d());
+            body.addLinearAndAngularVelocity(
+                new Vector3d(normal.x * change, normal.y * change, normal.z * change), angular.negate(new Vector3d())
+            );
+        } catch (Throwable e) {
+            LOGGER.warn("[IPShipPortal] could not push ship {} back out of the portal: {}", sub.getUniqueId(), e.toString());
+        }
     }
 
     /** Minimum and maximum portal-plane distance over the eight corners of the hull. */
@@ -930,6 +1020,18 @@ public final class IPShipPortalTraversal {
                 continue;
             }
             if (Math.abs(portal.getScale() - 1.0) > 1.0E-4) {
+                continue;
+            }
+            if (!portal.getTeleportable() || portal.getDestDim() == null) {
+                continue;
+            }
+            if (portal instanceof qouteall.imm_ptl.core.portal.Mirror) {
+                continue;
+            }
+            if (portal instanceof qouteall.imm_ptl.core.portal.nether_portal.BreakablePortalEntity breakable
+                && !breakable.isIntactNow()) {
+                LOGGER.info("[IPShipPortal] ignoring and breaking {}: its portal blocks are no longer in place", portal);
+                breakable.breakPortalNow();
                 continue;
             }
             result.add(portal);
