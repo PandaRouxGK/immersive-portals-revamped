@@ -12,7 +12,7 @@ import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import qouteall.imm_ptl.core.compat.create_integration.IPCreateCarriageCrossing;
 import qouteall.imm_ptl.core.compat.create_integration.IPCreateTrainSides;
 
@@ -29,7 +29,7 @@ import qouteall.imm_ptl.core.compat.create_integration.IPCreateTrainSides;
 @Mixin(value = CarriageSyncData.class, remap = false)
 public class MixinCarriageSyncData_JoinRunningCarriage {
     @Inject(method = "apply", at = @At("HEAD"), require = 0, expect = 0)
-    private void ip_joinRunningCarriage(final CarriageContraptionEntity entity, final Carriage carriage, final CallbackInfo ci) {
+    private void ip_joinRunningCarriage(final CarriageContraptionEntity entity, final Carriage carriage, final CallbackInfoReturnable<Boolean> ci) {
         if (IPCreateCarriageCrossing.STOCK || carriage == null || entity == null) {
             return;
         }
