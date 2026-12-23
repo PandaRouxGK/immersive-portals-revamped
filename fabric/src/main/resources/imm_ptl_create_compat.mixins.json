@@ -1,0 +1,16 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "qouteall.imm_ptl.core.compat.mixin_create",
+  "overwrite": {
+    "conformVisibility": true
+  },
+  "plugin": "qouteall.imm_ptl.core.compat.IPOptionalModMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "MixinSchematicsClient_PortalView"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
