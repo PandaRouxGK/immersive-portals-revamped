@@ -141,6 +141,28 @@ public abstract class BreakablePortalEntity extends Portal {
         }
     }
     
+    /**
+     * Whether both the portal entity and its frame blocks are intact right now. A portal whose blocks were
+     * just assembled into a ship or mined fails this before the periodic integrity check notices.
+     */
+    public boolean isIntactNow() {
+        Validate.isTrue(!level().isClientSide());
+        return !shouldBreakPortal && isPortalValid() && isPortalIntactOnThisSide();
+    }
+
+    /**
+     * Breaks this side immediately and marks the other side to break on its next tick, instead of waiting
+     * for the periodic integrity check.
+     */
+    public void breakPortalNow() {
+        Validate.isTrue(!level().isClientSide());
+        if (unbreakable || isRemoved()) {
+            return;
+        }
+        markShouldBreak();
+        breakPortalOnThisSide();
+    }
+
     private void breakPortalOnThisSide() {
         if (isRemoved()) {
             return;
