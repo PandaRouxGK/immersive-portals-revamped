@@ -55,6 +55,9 @@ public class MixinPlayerList {
         CommonListenerCookie commonListenerCookie, CallbackInfo ci
     ) {
         ImmPtlChunkTracking.immediatelyUpdateForPlayer(player);
+        if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("create")) {
+            qouteall.imm_ptl.core.compat.create_integration.IPCreatePortalEdges.onPlayerLoggedIn(player);
+        }
         
         // debug
         Helper.LOGGER.info("Player login {} {}", player.level().getGameTime(), player);

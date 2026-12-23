@@ -110,6 +110,9 @@ public class IPModMain {
         if (EarlyPlatformCheck.isModLoaded("sable")) {
             qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalAnchors.init();
         }
+        if (EarlyPlatformCheck.isModLoaded("create")) {
+            qouteall.imm_ptl.core.compat.create_integration.IPCreatePortalEdges.init();
+        }
         SubCommandArgumentType.init();
         TimingFunctionArgumentType.init();
         AxisArgumentType.init();

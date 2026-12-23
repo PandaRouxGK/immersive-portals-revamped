@@ -43,6 +43,7 @@
     "IPPhysicsStaffDragSessionAccessor",
     "IPPhysicsStaffServerHandlerAccessor",
     "IPPipeConnectionAccessor",
-    "IPRotationPropagatorInvoker"
+    "IPRotationPropagatorInvoker",
+    "MixinTrackEdge_SameDimensionPortals"
   ]
 }
