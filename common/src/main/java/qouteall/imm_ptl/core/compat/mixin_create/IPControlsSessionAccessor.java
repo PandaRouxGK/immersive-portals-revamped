@@ -33,6 +33,14 @@ public interface IPControlsSessionAccessor {
     @Accessor("received")
     long ip_getReceived();
 
+    @Mutable
+    @Accessor("received")
+    void ip_setReceived(long received);
+
     @Accessor("sequence")
     long ip_getSequence();
+
+    @Mutable
+    @Accessor("sequence")
+    void ip_setSequence(long sequence);
 }

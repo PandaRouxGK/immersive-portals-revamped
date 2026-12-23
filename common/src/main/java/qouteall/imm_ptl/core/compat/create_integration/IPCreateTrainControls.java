@@ -9,11 +9,13 @@ import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.trains.entity.Carriage;
 import com.simibubi.create.content.trains.entity.CarriageContraptionEntity;
+import com.simibubi.create.content.contraptions.actors.trainControls.ControlsSessionPacket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.IdentityHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -46,6 +48,22 @@ public final class IPCreateTrainControls {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String TAG = "[IPTrainControls] ";
 
+    /** Sessions whose client was just told about a new owner entity; the packet is retried until input arrives. */
+    private static final class PendingRefresh {
+        final CarriageContraptionEntity target;
+        final UUID playerId;
+        final long deadline;
+        long nextSend;
+
+        PendingRefresh(final CarriageContraptionEntity target, final UUID playerId, final long deadline) {
+            this.target = target;
+            this.playerId = playerId;
+            this.deadline = deadline;
+        }
+    }
+
+    private static final Map<Object, PendingRefresh> PENDING_REFRESH = new IdentityHashMap<>();
+
     private IPCreateTrainControls() {
     }
 
@@ -61,6 +79,7 @@ public final class IPCreateTrainControls {
         if (!(world instanceof final ServerLevel level) || sessions == null) {
             return;
         }
+        retryPendingRefreshes(level, sessions);
         for (final Map.Entry<ServerLevel, Map<UUID, Object>> levelEntry : List.copyOf(sessions.entrySet())) {
             final ServerLevel sessionLevel = levelEntry.getKey();
             final Map<UUID, Object> contexts = levelEntry.getValue();
@@ -85,6 +104,45 @@ public final class IPCreateTrainControls {
         }
     }
 
+    private static void sendSessionRefresh(final ServerPlayer player, final CarriageContraptionEntity target,
+                                            final IPControlsSessionAccessor ctx) {
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
+            player,
+            new ControlsSessionPacket(target.getId(), target.getUUID(), ctx.ip_getControls(), ctx.ip_getId(), true)
+        );
+    }
+
+    private static void retryPendingRefreshes(final ServerLevel level,
+                                              final Map<ServerLevel, Map<UUID, Object>> sessions) {
+        if (PENDING_REFRESH.isEmpty()) {
+            return;
+        }
+        final long now = level.getGameTime();
+        final java.util.Iterator<Map.Entry<Object, PendingRefresh>> it = PENDING_REFRESH.entrySet().iterator();
+        while (it.hasNext()) {
+            final Map.Entry<Object, PendingRefresh> entry = it.next();
+            final Object session = entry.getKey();
+            final PendingRefresh pending = entry.getValue();
+            if (!(session instanceof IPControlsSessionAccessor ctx) || ctx.ip_getOwner() != pending.target
+                || ctx.ip_getSequence() >= 0L || now > pending.deadline) {
+                it.remove();
+                continue;
+            }
+            final ServerPlayer player = level.getServer().getPlayerList().getPlayer(pending.playerId);
+            if (player == null) {
+                it.remove();
+                continue;
+            }
+            if (now < pending.nextSend) {
+                continue;
+            }
+            pending.nextSend = now + 5L;
+            ctx.ip_setSequence(-1L);
+            ctx.ip_setReceived(now);
+            sendSessionRefresh(player, pending.target, ctx);
+        }
+    }
+
     private static void followCopy(
         final UUID driver,
         final ServerLevel sessionLevel,
@@ -106,8 +164,22 @@ public final class IPCreateTrainControls {
                 target.put(driver, session);
             }
         }
+        final boolean ownerChanged = from != to;
         ctx.ip_setOwner(to);
         moveControllingPlayer(from, to, driver, ctx.ip_getControls(), player);
+        if (ownerChanged && player != null) {
+            // The client ControlsHandler binds its packets to the old entity id and restarts at
+            // sequence 0; refresh the session and reset the sequence. Retry until input arrives,
+            // because a dimension change keeps the client on a loading screen for a few ticks and
+            // ControlsHandler.accept ignores packets while a screen is open.
+            ctx.ip_setSequence(-1L);
+            ctx.ip_setReceived(player.level().getGameTime());
+            sendSessionRefresh(player, to, ctx);
+            final long now = player.level().getGameTime();
+            PENDING_REFRESH.put(session, new PendingRefresh(to, driver, now + 100L));
+            LOGGER.info(TAG + "client controls session refreshed for {}: entity {} -> {}",
+                player.getScoreboardName(), from.getId(), to.getId());
+        }
         LOGGER.info(TAG + "{} keeps the controls of carriage {}: entity {} in {}{} -> {} in {} (player in {})",
             player == null ? driver.toString() : player.getScoreboardName(), carriageId(from),
             from.getId(), from.level().dimension().identifier(),
