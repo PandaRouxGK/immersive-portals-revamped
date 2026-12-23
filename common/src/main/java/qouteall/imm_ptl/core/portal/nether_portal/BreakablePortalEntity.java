@@ -310,6 +310,22 @@ public abstract class BreakablePortalEntity extends Portal {
         }
     }
     
+    /** Revamped: immediate integrity check (no ship-mounted portal check on 26.4.1 yet). */
+    public boolean isIntactNow() {
+        Validate.isTrue(!level().isClientSide());
+        return !shouldBreakPortal && isPortalValid() && isPortalIntactOnThisSide();
+    }
+
+    /** Revamped: break at once, without waiting for the periodic integrity check. */
+    public void breakPortalNow() {
+        Validate.isTrue(!level().isClientSide());
+        if (unbreakable || isRemoved()) {
+            return;
+        }
+        markShouldBreak();
+        breakPortalOnThisSide();
+    }
+
     public void markShouldBreak() {
         shouldBreakPortal = true;
         

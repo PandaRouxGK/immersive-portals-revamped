@@ -40,6 +40,7 @@ public class IPModEntry implements ModInitializer {
         );
 
         IPModMain.init();
+        FabricIPPlatform.registerShipTraversalEvents();
         RequiemCompat.init();
 
         if (FabricLoader.getInstance().isModLoaded("dimthread")) {

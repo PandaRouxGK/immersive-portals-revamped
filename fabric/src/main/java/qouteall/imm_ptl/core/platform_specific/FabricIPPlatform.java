@@ -6,6 +6,7 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.registry.DynamicRegistries;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -269,6 +270,17 @@ public class FabricIPPlatform implements IPPlatform {
     @Override
     public void registerEndClientTick(Consumer listener) {
         FabricIPPlatformClient.registerEndClientTick(listener);
+    }
+
+    /** Fabric port: Sable ship traversal server hooks. */
+    public static void registerShipTraversalEvents() {
+        qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.init();
+        ServerLifecycleEvents.SERVER_STARTING.register(server ->
+            qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.onServerCleared());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server ->
+            qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.onServerCleared());
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+            qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.onPlayerJoined(handler.player));
     }
 
     @Override

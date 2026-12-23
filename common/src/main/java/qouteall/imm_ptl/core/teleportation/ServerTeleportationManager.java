@@ -95,6 +95,7 @@ public class ServerTeleportationManager {
     
     private void tick(MinecraftServer server) {
         teleportingEntities.clear();
+        qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.tick(server);
         
         manageGlobalPortalTeleportation();
     }

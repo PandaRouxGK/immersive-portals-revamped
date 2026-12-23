@@ -23,6 +23,14 @@ public final class IPShipRagdollGuard {
         SUPPRESSED_UNTIL.put(playerId, nowTick + SUPPRESS_TICKS);
     }
 
+    public static void reset() {
+        SUPPRESSED_UNTIL.clear();
+    }
+
+    public static boolean isRagdollSubLevel(Object sub) {
+        return false;
+    }
+
     public static boolean isSuppressed(UUID playerId, long nowTick) {
         Long until = SUPPRESSED_UNTIL.get(playerId);
         return until != null && nowTick < until;
