@@ -63,6 +63,48 @@ public final class IPSableCompatHelper {
         return vehicle != null && isPlotSpacePosition(vehicle.getX(), vehicle.getZ());
     }
 
+    /**
+     * Whether {@code entity} rides or stands on a Sable sub-level (seat or hull). Such an entity crosses with the
+     * ship: IP's own portal teleport must leave it to the ship traversal.
+     */
+    public static boolean isOnSableShip(Entity entity) {
+        if (isRidingOnShip(entity)) {
+            return true;
+        }
+        if (!qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
+            return false;
+        }
+        try {
+            if (entity.level().isClientSide()) {
+                return false;
+            }
+            net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) entity.level();
+            dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+            if (container == null) {
+                return false;
+            }
+            net.minecraft.world.phys.Vec3 pos = entity.position();
+            for (dev.ryanhcode.sable.sublevel.ServerSubLevel sub : container.getAllSubLevels()) {
+                if (sub.isRemoved()) {
+                    continue;
+                }
+                if (worldAabbExpanded(sub, 0.5).contains(pos)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static net.minecraft.world.phys.AABB worldAabbExpanded(
+        dev.ryanhcode.sable.sublevel.ServerSubLevel sub, double margin
+    ) {
+        net.minecraft.world.phys.AABB hull = IPSableBridge.worldAabb(sub);
+        return hull.inflate(margin);
+    }
+
     public static List<ServerPlayer> getPlayersMerged(ChunkMap chunkMap, ServerLevel level, ChunkPos pos, boolean boundaryOnly) {
         List<ServerPlayer> ipPlayers = ImmPtlChunkTracking.getPlayersViewingChunk(level.dimension(), pos.x(), pos.z(), boundaryOnly);
         if (boundaryOnly) {

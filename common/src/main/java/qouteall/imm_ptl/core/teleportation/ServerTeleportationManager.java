@@ -115,6 +115,10 @@ public class ServerTeleportationManager {
     }
     
     public void startTeleportingRegularEntity(Portal portal, Entity entity) {
+        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it)
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)) {
+            return;
+        }
         if (entity instanceof ServerPlayer) {
             return;
         }
@@ -300,6 +304,9 @@ public class ServerTeleportationManager {
         // Mounted players are validated like everyone else. Upstream skipped every check for a player
         // with a vehicle, which let a client teleport through any portal from anywhere
         // (fix from the 26.3 port by CaseBacon, rules in TeleportRequestCheck).
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(player)) {
+            return "on a Sable ship (the ship carries its riders and deck through portals)";
+        }
         boolean posFinite = Double.isFinite(posBefore.x) && Double.isFinite(posBefore.y) && Double.isFinite(posBefore.z);
         return TeleportRequestCheck.getRejectReason(new TeleportRequestCheck.Facts(
             posFinite,
