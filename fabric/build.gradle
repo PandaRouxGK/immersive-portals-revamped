@@ -26,6 +26,15 @@ loom {
 }
 
 dependencies {
+    // local 26.4.1 ports of Sable, Create, Aeronautics, Veil and Cubism (compile only)
+    compileOnly files(
+        rootProject.file('../jars-26.4/sable-fabric-26.4.1-2.0.6-port.1+mc26.4.1.jar'),
+        rootProject.file('../jars-26.4/create-fabric-6.0.10-port.1+mc26.4.1.jar'),
+        rootProject.file('../jars-26.4/aeronautics-bundle-fabric-26.4.1-1.3.2-port.1+mc26.4.1.jar'),
+        rootProject.file('../jars-26.4/veil-fabric-4.3.2-port.1+mc26.4.1.jar'),
+        rootProject.file('../jars-26.4/cubism-0.5.0+mc26.4.1.jar')
+    )
+
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
 
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"

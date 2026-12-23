@@ -24,6 +24,11 @@ import java.util.stream.Collectors;
 
 public class PortalRendering {
     private static final Stack<Portal> portalLayers = new Stack<>();
+
+    public static List<Portal> getPortalLayersView() {
+        return java.util.Collections.unmodifiableList(portalLayers);
+    }
+
     private static boolean isRenderingCache = false;
     private static boolean isRenderingOddNumberOfMirrorsCache = false;
     
