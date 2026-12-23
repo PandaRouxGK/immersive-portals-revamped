@@ -35,5 +35,6 @@ public class MixinLevelExtractor_StraddleBlockEntities {
             return;
         }
         IPStraddleRenderExtract.extractFarBlockEntities(this.level, this.levelRenderState, partialTick);
+        IPStraddleRenderExtract.extractFarEntities(this.level, this.levelRenderState, partialTick);
     }
 }

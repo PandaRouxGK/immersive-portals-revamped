@@ -711,6 +711,9 @@ public class PortalViewRenderer {
 
     // views rendered this frame (waiting to be drawn into the main target)
     private static final List<PortalView> views = new ArrayList<>();
+    /** Seated player on a straddling seat: the destination view drawn full screen for this frame. */
+    private static Portal seatedFullScreenPortal = null;
+    private static Vec3 seatedFullScreenOrigin = null;
     private static final PortalViewIrisPolicy.TargetPool<TextureTarget> targetPool = new PortalViewIrisPolicy.TargetPool<>();
     private static final List<GpuBuffer> buffersToClose = new ArrayList<>();
     private static GpuSampler sampler;
@@ -1080,6 +1083,8 @@ public class PortalViewRenderer {
     public static void onBeforeExtract(GameRenderer gameRenderer, DeltaTracker deltaTracker) {
         ensureListenersRegistered();
         endFrame();
+        seatedFullScreenPortal = null;
+        seatedFullScreenOrigin = null;
         frameCounter++;
         viewsRenderedThisFrame = 0;
         viewDepth = 0;
@@ -1189,10 +1194,9 @@ public class PortalViewRenderer {
 
         Vec3 cameraPos = mainCameraState.pos;
 
-        // Seated rider on a straddling Sable ship whose drawn head is past the portal plane: collect the portal from
-        // the point just in front of the plane and keep that portal at the front of the views, so the view through
-        // the portal (IPStraddleSeatView / IPSeatedView) is always available for those ticks. Iris' full-screen seated
-        // view replacement remains behind the documented Iris stub.
+        // Seated rider on a straddling Sable ship whose drawn head is past the portal plane: the view from the seat
+        // is replaced by the portal view rendered from the point just in front of the plane and drawn full screen, so
+        // the view stays continuous while the server moves the rider through the portal.
         qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatView.Crossing seatedCrossing = null;
         if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
             seatedCrossing = qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatView
@@ -1205,8 +1209,15 @@ public class PortalViewRenderer {
             Portal seatedPortal = seatedCrossing.portal();
             portals.remove(seatedPortal);
             portals.add(0, seatedPortal);
+            seatedFullScreenPortal = seatedPortal;
+            seatedFullScreenOrigin = seatedCrossing.origin();
+        }
+        else {
+            seatedCrossing = null;
         }
         if (portals.isEmpty()) {
+            seatedFullScreenPortal = null;
+            seatedFullScreenOrigin = null;
             return;
         }
 
@@ -1533,7 +1544,10 @@ public class PortalViewRenderer {
         TextureTarget target = null;
         boolean targetCommitted = false;
         try {
-            Vec3 cameraPos = parentViewMatrix != null ? camera.position() : mainCameraState.pos;
+            final boolean seatedFullScreen = parentViewMatrix == null && seatedFullScreenPortal == portal
+                && seatedFullScreenOrigin != null;
+            Vec3 cameraPos = parentViewMatrix != null ? camera.position()
+                : seatedFullScreen ? seatedFullScreenOrigin : mainCameraState.pos;
 
             // view matrix of the virtual camera: V_B = V_A * M
             // Top-level views read the freshly extracted main eye viewRotationMatrix directly from CameraRenderState;
@@ -2230,15 +2244,26 @@ public class PortalViewRenderer {
         long nowNanos = placeholderLastNanos == 0 ? System.nanoTime() : placeholderLastNanos;
 
         try {
+            final boolean seatedFullScreen = mainTargetPass && seatedFullScreenPortal != null;
             for (PortalView view : list) {
+                if (seatedFullScreen && view.portal != seatedFullScreenPortal) {
+                    continue;
+                }
                 if (view.target == null) {
+                    if (seatedFullScreen && view.portal == seatedFullScreenPortal) {
+                        // keep the main world visible until the seated view is ready
+                        continue;
+                    }
                     if (view.placeholderOnly) {
                         updatePlaceholder(view, deltaSeconds, true);
                     }
                     drawShaderFallback(view, mainTarget, viewRotation, cameraPos);
                     continue;
                 }
-                drawView(view, mainTarget, viewRotation, cameraPos);
+                drawView(view, mainTarget, viewRotation, cameraPos, seatedFullScreen);
+                if (seatedFullScreen) {
+                    continue;
+                }
                 drawOverlay(view, mainTarget, viewRotation, cameraPos);
                 boolean netherPlaceholder = usesLoadingPlaceholder(view.portal);
                 boolean endPlaceholder = view.portal instanceof qouteall.imm_ptl.core.portal.EndPortalEntity;
@@ -2407,29 +2432,48 @@ public class PortalViewRenderer {
         }
     }
 
-    private static void drawView(PortalView view, RenderTarget mainTarget, Matrix4f viewRotation, Vec3 cameraPos) {
+    private static void drawView(PortalView view, RenderTarget mainTarget, Matrix4f viewRotation, Vec3 cameraPos,
+                                 boolean fullScreen) {
         Portal portal = view.portal;
 
         MeshData meshData;
         ByteBufferBuilder byteBuffer = acquireMeshBuffer();
         try {
             BufferBuilder builder = new BufferBuilder(byteBuffer, PrimitiveTopology.TRIANGLES, DefaultVertexFormat.POSITION);
-            portal.renderViewAreaMesh(
-                portal.getOriginPos().subtract(cameraPos),
-                (p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z) -> {
-                    builder.addVertex((float) p0x, (float) p0y, (float) p0z);
-                    builder.addVertex((float) p1x, (float) p1y, (float) p1z);
-                    builder.addVertex((float) p2x, (float) p2y, (float) p2z);
-                }
-            );
-            // Right before the teleport the camera is closer to the pane than the near plane, which cuts a hole into
-            // the pane (the real world behind it shows). Fill it with a quad just beyond the near plane, CLIPPED TO THE
-            // FAR SIDE OF THE PORTAL PLANE: a pixel belongs to the hole exactly when its ray has already crossed the
-            // plane (through the pane) before reaching the quad. An unclipped screen-wide quad also painted the view
-            // when the pane is BEHIND the camera: right after a teleport the reverse portal is ~0 blocks behind the
-            // player, is collected without frustum test (distance < 0.1), and its full-screen quad showed the old
-            // dimension behind the portal for every frame within 0.25 of the plane ("pane skipped, no switch yet").
-            addNearPlaneCover(builder, portal, viewRotation, cameraPos);
+            if (fullScreen) {
+                // Seated view: a screen-wide quad just beyond the near plane in view space, transformed by viewRotation.
+                Matrix4f inverseView = viewRotation.invert(new Matrix4f());
+                float z = -0.07f;
+                float e = 1.0f;
+                Vector3f p0 = inverseView.transformPosition(new Vector3f(-e, -e, z));
+                Vector3f p1 = inverseView.transformPosition(new Vector3f(e, -e, z));
+                Vector3f p2 = inverseView.transformPosition(new Vector3f(e, e, z));
+                Vector3f p3 = inverseView.transformPosition(new Vector3f(-e, e, z));
+                builder.addVertex(p0.x, p0.y, p0.z);
+                builder.addVertex(p1.x, p1.y, p1.z);
+                builder.addVertex(p2.x, p2.y, p2.z);
+                builder.addVertex(p0.x, p0.y, p0.z);
+                builder.addVertex(p2.x, p2.y, p2.z);
+                builder.addVertex(p3.x, p3.y, p3.z);
+            }
+            else {
+                portal.renderViewAreaMesh(
+                    portal.getOriginPos().subtract(cameraPos),
+                    (p0x, p0y, p0z, p1x, p1y, p1z, p2x, p2y, p2z) -> {
+                        builder.addVertex((float) p0x, (float) p0y, (float) p0z);
+                        builder.addVertex((float) p1x, (float) p1y, (float) p1z);
+                        builder.addVertex((float) p2x, (float) p2y, (float) p2z);
+                    }
+                );
+                // Right before the teleport the camera is closer to the pane than the near plane, which cuts a hole into
+                // the pane (the real world behind it shows). Fill it with a quad just beyond the near plane, CLIPPED TO THE
+                // FAR SIDE OF THE PORTAL PLANE: a pixel belongs to the hole exactly when its ray has already crossed the
+                // plane (through the pane) before reaching the quad. An unclipped screen-wide quad also painted the view
+                // when the pane is BEHIND the camera: right after a teleport the reverse portal is ~0 blocks behind the
+                // player, is collected without frustum test (distance < 0.1), and its full-screen quad showed the old
+                // dimension behind the portal for every frame within 0.25 of the plane ("pane skipped, no switch yet").
+                addNearPlaneCover(builder, portal, viewRotation, cameraPos);
+            }
             meshData = builder.build();
             if (meshData == null) {
                 return;

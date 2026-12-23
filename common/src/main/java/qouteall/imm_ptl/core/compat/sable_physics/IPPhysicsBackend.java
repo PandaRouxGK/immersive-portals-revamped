@@ -10,15 +10,35 @@ public final class IPPhysicsBackend {
     }
 
     /**
+     * Test/dev switch: run server straddle sessions without the native Rapier extension (no image colliders,
+     * clip regions or portal rims). Sessions, sync, hand-off decisions and seats stay real; the ship does not
+     * collide with the destination world. Off by default on 26.4.1.
+     */
+    public static final String SESSION_ONLY_PROPERTY = "ip_aeronautics.straddle.sessionOnly";
+
+    /**
      * @return false on 26.4.1: the custom Rapier library (image colliders, clip regions, portal rims)
-     * is not built for this port. IPStraddle.isAvailable() is false and the whole-ship crossing runs.
+     * is not built for this port. IPStraddle.isAvailable() is false and the whole-ship crossing runs,
+     * unless the session-only switch is on.
      */
     public static boolean isOwnBackendActive() {
         return false;
     }
 
+    /** Whether server straddle sessions may run without the native physics extension (session-only mode). */
+    public static boolean isSessionOnlyActive() {
+        return Boolean.getBoolean(SESSION_ONLY_PROPERTY);
+    }
+
+    /** Whether the straddle session machinery should run (native backend or session-only mode). */
+    public static boolean areSessionsRunnable() {
+        return isOwnBackendActive() || isSessionOnlyActive();
+    }
+
     /** @return why ships cannot straddle portals, or null when the backend runs. */
     public static String getFallbackReason() {
-        return "the ipa_rapier physics backend is not ported to 26.4.1; ships cross whole through portals with stock Sable physics";
+        return isSessionOnlyActive()
+            ? "the ipa_rapier physics backend is not ported to 26.4.1; session-only mode (no collision with the destination)"
+            : "the ipa_rapier physics backend is not ported to 26.4.1; ships cross whole through portals with stock Sable physics";
     }
 }

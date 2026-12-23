@@ -106,7 +106,7 @@ public final class IPStraddle {
     }
 
     public static boolean isAvailable() {
-        return enabled && IPPhysicsBackend.isOwnBackendActive();
+        return enabled && IPPhysicsBackend.areSessionsRunnable();
     }
 
     public static boolean isEnabled() {
@@ -159,10 +159,12 @@ public final class IPStraddle {
 
     /** A server's first tick. */
     public static void onServerStarted() {
-        if (!IPPhysicsBackend.isOwnBackendActive()) {
-            LOGGER.info("[IPStraddle] ships cannot straddle portals: the ipa_rapier physics backend is not active");
-        } else {
+        if (IPPhysicsBackend.isOwnBackendActive()) {
             LOGGER.info("[IPStraddle] ships straddling portals: {} (/ip_aeronautics straddle on|off)", enabled ? "on" : "off");
+        } else if (IPPhysicsBackend.isSessionOnlyActive()) {
+            LOGGER.info("[IPStraddle] straddling session-only mode: {} (no native physics; no destination collision)", enabled ? "on" : "off");
+        } else {
+            LOGGER.info("[IPStraddle] ships cannot straddle portals: the ipa_rapier physics backend is not active");
         }
     }
 

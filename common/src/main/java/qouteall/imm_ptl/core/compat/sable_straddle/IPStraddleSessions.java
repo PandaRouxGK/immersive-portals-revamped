@@ -6,6 +6,7 @@
 package qouteall.imm_ptl.core.compat.sable_straddle;
 
 import qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalAnchors;
+import qouteall.imm_ptl.core.compat.sable_physics.IPPhysicsBackend;
 import com.mojang.logging.LogUtils;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -204,9 +205,10 @@ final class IPStraddleSessions {
         if (dest == null) {
             return false;
         }
+        final boolean nativePhysics = IPPhysicsBackend.isOwnBackendActive();
         final long sourceScene = RapierExt.sceneHandle(source);
         final long destScene = RapierExt.sceneHandle(dest);
-        if (sourceScene == 0L || destScene == 0L) {
+        if (nativePhysics && (sourceScene == 0L || destScene == 0L)) {
             return false;
         }
 
@@ -223,29 +225,34 @@ final class IPStraddleSessions {
         final Quaterniondc q = map.rotation();
         // Created through the destination's chart view: the image pairs with that chart's terrain and bodies. Body
         // lookup is world-wide, and the image reads the ship's blocks from the body's own (source) chart.
-        try {
-            session.imageHandle = map.isScaled()
-                    ? RapierExt.createScaledImageCollider(destScene, session.bodyId, t.x, t.y, t.z, q.x(), q.y(), q.z(), q.w(), map.scale())
-                    : RapierExt.createImageCollider(destScene, session.bodyId, t.x, t.y, t.z, q.x(), q.y(), q.z(), q.w());
-        } catch (final RuntimeException e) {
-            // a native panic here killed the game: the natives catch it and throw
-            LOGGER.error("[IPStraddle] the image of ship {} (body {}) in {} failed natively; no session: {}",
-                    ship.getUniqueId(), session.bodyId, dest.dimension().identifier(), e.getMessage());
-            return false;
-        }
-        if (session.imageHandle < 0L) {
-            LOGGER.warn("[IPStraddle] could not create the image of ship {} (body {}) in {}; no session",
-                    ship.getUniqueId(), session.bodyId, dest.dimension().identifier());
-            return false;
+        if (nativePhysics) {
+            try {
+                session.imageHandle = map.isScaled()
+                        ? RapierExt.createScaledImageCollider(destScene, session.bodyId, t.x, t.y, t.z, q.x(), q.y(), q.z(), q.w(), map.scale())
+                        : RapierExt.createImageCollider(destScene, session.bodyId, t.x, t.y, t.z, q.x(), q.y(), q.z(), q.w());
+            } catch (final RuntimeException e) {
+                // a native panic here killed the game: the natives catch it and throw
+                LOGGER.error("[IPStraddle] the image of ship {} (body {}) in {} failed natively; no session: {}",
+                        ship.getUniqueId(), session.bodyId, dest.dimension().identifier(), e.getMessage());
+                return false;
+            }
+            if (session.imageHandle < 0L) {
+                LOGGER.warn("[IPStraddle] could not create the image of ship {} (body {}) in {}; no session",
+                        ship.getUniqueId(), session.bodyId, dest.dimension().identifier());
+                return false;
+            }
+        } else {
+            session.imageHandle = -1L;
         }
         SESSIONS.put(key, session);
         IPStraddleSavedSessions.of(source.getServer()).add(key.ship(), key.portal());
         IPMountedStraddle.sendAnchor(session, destScene);
         applyClipRegions(session, portal);
 
-        LOGGER.info("[IPStraddle] ship {} straddles portal {} ({} -> {}, facing {}){}: image collider {}",
+        LOGGER.info("[IPStraddle] ship {} straddles portal {} ({} -> {}, facing {}){}: image collider {}{}",
                 ship.getUniqueId(), portal.getUUID(), source.dimension().identifier(), dest.dimension().identifier(),
-                portal.getNormal(), (isIdentity(q) ? "" : " (rotated)") + (map.isScaled() ? " (scale " + map.scale() + ")" : ""), session.imageHandle);
+                portal.getNormal(), (isIdentity(q) ? "" : " (rotated)") + (map.isScaled() ? " (scale " + map.scale() + ")" : ""), session.imageHandle,
+                nativePhysics ? "" : " (session-only: no native image/clip)");
         return true;
     }
 
