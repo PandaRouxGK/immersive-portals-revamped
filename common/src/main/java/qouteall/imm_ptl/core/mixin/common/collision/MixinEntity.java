@@ -17,6 +17,8 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -80,16 +82,17 @@ public abstract class MixinEntity implements IEEntity, ImmPtlEntityExtension {
     @Unique
     private static final CountDownInt IMM_PTL_LOG_COUNTER = new CountDownInt(20);
     
-    @Redirect(
+    @WrapOperation(
         method = "Lnet/minecraft/world/entity/Entity;move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V",
         at = @At(
             value = "INVOKE",
             target = "Lnet/minecraft/world/entity/Entity;collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;"
         )
     )
-    private Vec3 redirectHandleCollisions(Entity entity, Vec3 attemptedMove) {
+    private Vec3 redirectHandleCollisions(Entity entity, Vec3 attemptedMove, Operation<Vec3> original) {
         if (!IPGlobal.enableServerCollision) {
             if (!entity.level().isClientSide()) {
+                original.call(entity, attemptedMove);
                 if (entity instanceof Player) {
                     return attemptedMove;
                 }
@@ -109,6 +112,7 @@ public abstract class MixinEntity implements IEEntity, ImmPtlEntityExtension {
                 );
             }
             
+            original.call(entity, attemptedMove);
             return Vec3.ZERO;
         }
         
@@ -122,26 +126,45 @@ public abstract class MixinEntity implements IEEntity, ImmPtlEntityExtension {
             || ip_portalCollisionHandler == null
             || !ip_portalCollisionHandler.hasCollisionEntry()
         ) {
-            Vec3 normalCollisionResult = collide(attemptedMove);
-            return normalCollisionResult;
+            return original.call(entity, attemptedMove);
         }
         
-        Vec3 result = ip_portalCollisionHandler.handleCollision(
-            (Entity) (Object) this, attemptedMove
-        );
-        
+        // Immersive Aeronautics: still run the other wrappers (Sable's ship collision). The terrain
+        // collision they end with, Entity.collide, is answered by IP's portal-aware collision below.
+        ip_portalCollideNext = true;
+        try {
+            return original.call(entity, attemptedMove);
+        } finally {
+            ip_portalCollideNext = false;
+        }
+    }
+    
+    @Unique
+    private boolean ip_portalCollideNext;
+    
+    @Inject(
+        method = "Lnet/minecraft/world/entity/Entity;collide(Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;",
+        at = @At("HEAD"),
+        cancellable = true
+    )
+    private void ip_portalAwareCollide(Vec3 motion, CallbackInfoReturnable<Vec3> cir) {
+        if (!ip_portalCollideNext || ip_portalCollisionHandler == null) {
+            return;
+        }
+        ip_portalCollideNext = false;
+        Vec3 result = ip_portalCollisionHandler.handleCollision((Entity) (Object) this, motion);
         if (result.lengthSqr() > 20 * 20) {
             if (IMM_PTL_LOG_COUNTER.tryDecrement()) {
                 LOGGER.error(
                     "[ImmPtl] cross portal collision result too large {} {} {}",
-                    this, attemptedMove, result
+                    this, motion, result
                 );
             }
-            return Vec3.ZERO;
+            result = Vec3.ZERO;
         }
-        
-        return result;
+        cir.setReturnValue(result);
     }
+    
     
     //don't burn when jumping into end portal
     // TODO make it work for all portals

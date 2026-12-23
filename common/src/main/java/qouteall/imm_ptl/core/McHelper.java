@@ -551,8 +551,29 @@ public class McHelper {
         
         EntityTypeTest<Entity, T> typeFilter = EntityTypeTest.forClass(entityClass);
         
+        // Revamped: a level whose entity getter is wrapped by another mod (e.g. Sable) has no
+        // IP section storage to walk; ask the getter for the same chunk range instead.
+        if (!(entityLookup instanceof IELevelEntityGetterAdapter adapter)) {
+            AABB box = new AABB(
+                chunkXStart * 16.0, chunkYStart * 16.0, chunkZStart * 16.0,
+                (chunkXEnd + 1) * 16.0, (chunkYEnd + 1) * 16.0, (chunkZEnd + 1) * 16.0
+            );
+            Object[] result = new Object[1];
+            entityLookup.get(typeFilter, box, entity -> {
+                R r = function.apply(entity);
+                if (r != null) {
+                    result[0] = r;
+                    return net.minecraft.util.Continuation.ABORT;
+                }
+                return net.minecraft.util.Continuation.CONTINUE;
+            });
+            @SuppressWarnings("unchecked")
+            R r = (R) result[0];
+            return r;
+        }
+        
         EntitySectionStorage<Entity> cache =
-            (EntitySectionStorage<Entity>) ((IELevelEntityGetterAdapter) entityLookup).getCache();
+            (EntitySectionStorage<Entity>) adapter.getCache();
         
         return ((IESectionedEntityCache<Entity>) cache).ip_traverseSectionInBox(
             chunkXStart, chunkXEnd,

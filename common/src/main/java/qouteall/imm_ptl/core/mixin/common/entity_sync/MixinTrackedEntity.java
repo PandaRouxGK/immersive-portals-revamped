@@ -20,6 +20,7 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import qouteall.imm_ptl.core.chunk_loading.ImmPtlChunkTracking;
@@ -36,7 +37,7 @@ import java.util.Set;
 
 //NOTE must redirect all packets about entities
 @SuppressWarnings({"JavadocReference", "resource"})
-@Mixin(ChunkMap.TrackedEntity.class)
+@Mixin(value = ChunkMap.TrackedEntity.class, priority = 500)
 public abstract class MixinTrackedEntity implements IETrackedEntity {
     @Shadow
     @Final
@@ -118,18 +119,18 @@ public abstract class MixinTrackedEntity implements IETrackedEntity {
      *   If an entity's section pos changes, it's updates to all players in that dimension.
      *   In ImmPtl, handled in {@link ImmPtlChunkTracking#tick(MinecraftServer)}
      */
-    @Overwrite
-    public void updatePlayer(ServerPlayer player) {
-        // nothing
+    @Inject(method = "updatePlayer", at = @At("HEAD"), cancellable = true, require = 1)
+    private void ip_onUpdatePlayer(ServerPlayer player, CallbackInfo ci) {
+        ci.cancel();
     }
     
     /**
      * @author qouteall
      * @reason managed by ImmPtl
      */
-    @Overwrite
-    public void updatePlayers(List<ServerPlayer> list) {
-        // nothing
+    @Inject(method = "updatePlayers", at = @At("HEAD"), cancellable = true, require = 1)
+    private void ip_onUpdatePlayers(List<ServerPlayer> list, CallbackInfo ci) {
+        ci.cancel();
     }
     
     @Override
