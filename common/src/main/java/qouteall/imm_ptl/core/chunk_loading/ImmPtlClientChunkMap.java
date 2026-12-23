@@ -110,7 +110,7 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
     
     @Override
     public LevelChunk getChunk(int x, int z, ChunkStatus chunkStatus, boolean create) {
-        LevelChunk plotChunk = qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.isSablePresent()
+        LevelChunk plotChunk = qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.isSablePresent()
             ? qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.getClientPlotChunk(this.level, x, z)
             : null;
         if (plotChunk != null) {

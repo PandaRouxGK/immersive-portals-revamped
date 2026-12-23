@@ -8,11 +8,25 @@ package qouteall.imm_ptl.core.compat.sable_integration;
 import net.minecraft.network.protocol.Packet;
 
 public final class IPSablePortalSync {
+    private static boolean sablePresent = false;
+
     private IPSablePortalSync() {
+    }
+
+    /** True when Sable is loaded. Kept here (no Sable types) so common code can test it without loading Sable classes. */
+    public static boolean isSablePresent() {
+        return sablePresent;
+    }
+
+    public static void setSablePresent(boolean present) {
+        sablePresent = present;
     }
 
     /** Applies a redirected Sable packet to the portal-side client world. Returns false for other packets. */
     public static boolean handleClientRedirected(int dimensionIntId, Packet<?> packet) {
+        if (!sablePresent) {
+            return false;
+        }
         try {
             return IPSablePortalSyncClient.handle(dimensionIntId, packet);
         } catch (Throwable e) {
@@ -25,6 +39,9 @@ public final class IPSablePortalSync {
      * Returns true when the chunk belongs to a sub-level plot (the packet is then consumed).
      */
     public static boolean handleClientPlotChunk(int dimensionIntId, net.minecraft.network.protocol.Packet<?> packet) {
+        if (!sablePresent) {
+            return false;
+        }
         try {
             return IPSablePortalSyncClient.handlePlotChunk(dimensionIntId, packet);
         } catch (Throwable e) {
@@ -39,7 +56,7 @@ public final class IPSablePortalSync {
     public static net.minecraft.world.level.chunk.LevelChunk getClientPlotChunk(
         net.minecraft.world.level.Level level, int x, int z
     ) {
-        if (!IPShipPortalTraversal.isSablePresent()) {
+        if (!sablePresent) {
             return null;
         }
         try {
@@ -51,6 +68,9 @@ public final class IPSablePortalSync {
 
     /** Ticks the Sable container of every portal-side client world. */
     public static void tickPortalSideWorlds() {
+        if (!sablePresent) {
+            return;
+        }
         try {
             IPSablePortalSyncClient.tickPortalSideWorlds();
         } catch (Throwable ignored) {

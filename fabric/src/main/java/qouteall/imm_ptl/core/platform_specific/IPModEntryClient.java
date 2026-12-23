@@ -80,6 +80,7 @@ public class IPModEntryClient implements ClientModInitializer {
                 qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.tickPortalSideWorlds());
             qouteall.imm_ptl.core.compat.sable_integration.IPSableCrossPortalRender.init();
         }
+        // IPSablePortalSync is always loaded (Sable-free); its methods are no-ops when Sable is absent.
         
         initPortalRenderers();
         

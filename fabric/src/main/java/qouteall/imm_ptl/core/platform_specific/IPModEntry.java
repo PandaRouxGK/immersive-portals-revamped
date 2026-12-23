@@ -35,8 +35,9 @@ public class IPModEntry implements ModInitializer {
 
         // IPR M1: one-step Sable ship crossing through portals (Sable optional).
         boolean sablePresent = FabricLoader.getInstance().isModLoaded("sable");
-        qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.init(sablePresent);
+        qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.setSablePresent(sablePresent);
         if (sablePresent) {
+            qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.init(true);
             ServerTickEvents.END_SERVER_TICK.register(server ->
                 qouteall.imm_ptl.core.compat.sable_integration.IPShipPortalTraversal.tick(server));
         }
