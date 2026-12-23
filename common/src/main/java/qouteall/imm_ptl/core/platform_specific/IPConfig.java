@@ -31,7 +31,14 @@ public class IPConfig {
     @ConfigEntry.Category("client")
     @ConfigEntry.BoundedDiscrete(min = 0, max = 10)
     @ConfigEntry.Gui.Tooltip
-    public int maxPortalLayer = 2;
+    // Immersive Portals Revamped: while not custom, sets the six portal view options below
+    public IPPortalPerformancePreset portalPerformancePreset = IPPortalPerformancePreset.custom;
+    public int maxPortalLayer = 3;
+    public int portalDrawDistance = 0;
+    public int portalViewDistance = 0;
+    public int portalFrameRateTarget = 60;
+    public boolean simpleNestedPortalViews = true;
+    public IPGlobal.PortalViewShadows portalViewShadows = IPGlobal.PortalViewShadows.full;
     @ConfigEntry.Gui.Excluded
     public boolean lagAttackProof = true;
     @ConfigEntry.Category("client")
@@ -127,6 +134,12 @@ public class IPConfig {
     @ConfigEntry.Gui.Excluded
     public boolean portalsChangeGravityByDefault = false;
     public boolean portalWandUsableOnSurvivalMode = false;
+    // Immersive Portals Revamped: portals on Sable ships (null: old option shipMountedPortals)
+    @Nullable
+    public IPGlobal.ShipPortalMode shipPortalMode = null;
+    public int shipPortalRangeChunks = 64;
+    @Nullable
+    public Boolean shipMountedPortals = null;
     
     // common invisible configs
     
@@ -218,7 +231,23 @@ public class IPConfig {
         if (disabledWarnings == null) {
             disabledWarnings = new HashSet<>();
         }
+        if (portalPerformancePreset == null) {
+            portalPerformancePreset = IPPortalPerformancePreset.custom;
+        }
+        portalPerformancePreset.applyTo(this);
         maxPortalLayer = Math.clamp(maxPortalLayer, 0, 10);
+        portalDrawDistance = Math.clamp(portalDrawDistance, 0, 64);
+        portalViewDistance = Math.clamp(portalViewDistance, 0, 64);
+        portalFrameRateTarget = Math.clamp(portalFrameRateTarget, 0, 240);
+        if (portalViewShadows == null) {
+            portalViewShadows = IPGlobal.PortalViewShadows.full;
+        }
+        if (shipPortalMode == null) {
+            shipPortalMode = shipMountedPortals == null ? IPGlobal.ShipPortalMode.limited
+                : shipMountedPortals ? IPGlobal.ShipPortalMode.unlimited : IPGlobal.ShipPortalMode.off;
+        }
+        shipPortalRangeChunks = Math.clamp(shipPortalRangeChunks, 1, 1024);
+        shipMountedPortals = null;
         indirectLoadingRadiusCap = Math.clamp(indirectLoadingRadiusCap, 1, 32);
         regularPortalLengthLimit = Math.clamp(regularPortalLengthLimit, 3, 64);
         scaleLimit = Math.clamp(scaleLimit, 4, 128);
@@ -234,6 +263,13 @@ public class IPConfig {
         IPGlobal.enableMirrorCreation = enableMirrorCreation;
         IPGlobal.doCheckGlError = doCheckGlError;
         IPGlobal.maxPortalLayer = maxPortalLayer;
+        IPGlobal.portalDrawDistance = portalDrawDistance;
+        IPGlobal.portalViewDistance = portalViewDistance;
+        IPGlobal.portalFrameRateTarget = portalFrameRateTarget;
+        IPGlobal.simpleNestedPortalViews = simpleNestedPortalViews;
+        IPGlobal.portalViewShadows = portalViewShadows;
+        IPGlobal.shipPortalMode = shipPortalMode;
+        IPGlobal.shipPortalRangeChunks = shipPortalRangeChunks;
         IPGlobal.lagAttackProof = lagAttackProof;
         IPGlobal.portalRenderLimit = portalRenderLimit;
         IPGlobal.netherPortalFindingRadius = portalSearchingRange;

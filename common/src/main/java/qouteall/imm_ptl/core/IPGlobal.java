@@ -142,7 +142,30 @@ public class IPGlobal {
     
     public static boolean boxPortalSpecialIteration = true;
     
+    // Immersive Portals Revamped: portal view options set by the performance preset
+    public static int portalDrawDistance = 0;
+    public static int portalViewDistance = 0;
+    public static int portalFrameRateTarget = 60;
+    public static boolean simpleNestedPortalViews = true;
+    public static PortalViewShadows portalViewShadows = PortalViewShadows.full;
+    
+    // Immersive Portals Revamped: portals on Sable ships (off, limited or unlimited; range in chunks)
+    public static ShipPortalMode shipPortalMode = ShipPortalMode.limited;
+    public static int shipPortalRangeChunks = 64;
+    
     // this should not be in core but the config is in core
+    public static enum ShipPortalMode {
+        off,
+        limited,
+        unlimited
+    }
+    
+    public static enum PortalViewShadows {
+        full,
+        terrainOnly,
+        off
+    }
+    
     public static enum NetherPortalMode {
         normal,
         vanilla,

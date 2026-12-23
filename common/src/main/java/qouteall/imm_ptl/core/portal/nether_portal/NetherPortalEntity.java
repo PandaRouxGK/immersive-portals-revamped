@@ -5,7 +5,9 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
@@ -67,6 +69,17 @@ public class NetherPortalEntity extends BreakablePortalEntity {
     
     @Override
     protected boolean isPortalIntactOnThisSide() {
+        // Immersive Aeronautics: never break a portal whose frame chunks are not fully loaded
+        for (BlockPos blockPos : blockPortalShape.area) {
+            if (level().getChunk(blockPos.getX() >> 4, blockPos.getZ() >> 4, ChunkStatus.FULL, false) == null) {
+                return true;
+            }
+        }
+        for (BlockPos blockPos : blockPortalShape.frameAreaWithoutCorner) {
+            if (level().getChunk(blockPos.getX() >> 4, blockPos.getZ() >> 4, ChunkStatus.FULL, false) == null) {
+                return true;
+            }
+        }
         
         return blockPortalShape.area.stream()
             .allMatch(blockPos ->
