@@ -6,8 +6,8 @@
 package qouteall.imm_ptl.core.compat.sable_straddle;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.DoubleArgumentType;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.DoubleArgument;
+import net.minecraft.commands.arguments.IntegerArgument;
 import com.mojang.brigadier.context.CommandContext;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -59,11 +59,11 @@ public final class IPStraddleCommand {
                                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                                 .executes(IPStraddleCommand::clickAssembler)))
                                 .then(Commands.literal("reroot")
-                                        .then(Commands.argument("index", IntegerArgumentType.integer())
+                                        .then(Commands.argument("index", IntegerArgument.integer())
                                                 .executes(IPStraddleCommand::reroot)))
                                 .then(Commands.literal("pymdrive")
-                                        .then(Commands.argument("scale", DoubleArgumentType.doubleArg(0.0))
-                                                .then(Commands.argument("ticks", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("scale", DoubleArgument.doubleArg(0.0))
+                                                .then(Commands.argument("ticks", IntegerArgument.integer(1))
                                                         .executes(IPStraddleCommand::pymDrive)))))));
     }
 
@@ -105,14 +105,14 @@ public final class IPStraddleCommand {
 
     private static int reroot(final CommandContext<CommandSourceStack> context) {
         final var lines = IPHeatMapDebug.reroot(
-            context.getSource().getLevel(), IntegerArgumentType.getInteger(context, "index"));
+            context.getSource().getLevel(), IntegerArgument.getInteger(context, "index"));
         lines.forEach(line -> context.getSource().sendSuccess(() -> Component.literal(line), true));
         return lines.size();
     }
 
     private static int pymDrive(final CommandContext<CommandSourceStack> context) {
-        final double scale = DoubleArgumentType.getDouble(context, "scale");
-        final int ticks = IntegerArgumentType.getInteger(context, "ticks");
+        final double scale = DoubleArgument.getDouble(context, "scale");
+        final int ticks = IntegerArgument.getInteger(context, "ticks");
         final ServerSubLevelContainer container = SubLevelContainer.getContainer(context.getSource().getLevel());
         int count = 0;
         for (final ServerSubLevel ship : container == null ? java.util.List.<ServerSubLevel>of() : container.getAllSubLevels()) {
