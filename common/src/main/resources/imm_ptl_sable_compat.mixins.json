@@ -11,7 +11,8 @@
     "IPLevelPlotAccessor",
     "MixinSableTrackingSystem_PortalHandover",
     "MixinSableTrackingSystem_DimensionAwareSend",
-    "MixinSableTracking_EntityRespawn"
+    "MixinSableTracking_EntityRespawn",
+    "IPSubLevelTrackingSystemAccessor"
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",
