@@ -31,9 +31,12 @@ public class MixinLevelExtractor_StraddleBlockEntities {
     private void ip_extractStraddleFarBlockEntities(
         DeltaTracker deltaTracker, Camera camera, float partialTick, CallbackInfo ci
     ) {
-        if (this.level == null || !qouteall.imm_ptl.core.render.context_management.PortalRendering.isRendering()) {
+        if (this.level == null) {
             return;
         }
+        // Also in the destination's normal pass: a rider on a straddling ship is in the destination while the
+        // ship's copy is still in its source level, so the far half's block entities and entities are not in the
+        // destination level's own extraction. In a portal pass the same call adds them to the view.
         IPStraddleRenderExtract.extractFarBlockEntities(this.level, this.levelRenderState, partialTick);
         IPStraddleRenderExtract.extractFarEntities(this.level, this.levelRenderState, partialTick);
     }

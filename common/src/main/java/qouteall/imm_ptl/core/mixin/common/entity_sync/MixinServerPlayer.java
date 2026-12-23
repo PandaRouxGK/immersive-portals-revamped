@@ -3,6 +3,7 @@ package qouteall.imm_ptl.core.mixin.common.entity_sync;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -40,6 +41,11 @@ public abstract class MixinServerPlayer extends Player implements IEServerPlayer
     @Override
     public void ip_startRidingWithoutTeleportRequest(Entity newVehicle) {
         super.startRiding(newVehicle, true, false);
+        // start without the teleport packet (its coordinates are the ship's plot ones), but the client still needs
+        // to know the vehicle to ride it
+        if (newVehicle != null && connection != null) {
+            connection.send(new ClientboundSetPassengersPacket(newVehicle));
+        }
     }
     
     /**

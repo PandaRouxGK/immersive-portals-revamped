@@ -156,6 +156,14 @@ public class ClientTeleportationManager {
         TeleportationUtil.Teleportation lastTeleportation = null;
         ResourceKey<Level> originalDim = client.player.level().dimension();
         
+        // a player seated on a Sable ship goes through onto their seat proxy here, when the server says so
+        if (qouteall.imm_ptl.core.compat.sable_straddle.IPSeatProxiesClientAccess.pendingCross) {
+            qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatsClient.performCross(realPartialTicks);
+        }
+        if (qouteall.imm_ptl.core.compat.sable_straddle.IPSeatProxiesClientAccess.pendingLook) {
+            qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatsClient.restoreLook();
+        }
+        
         if (lastPlayerEyePos != null) {
             for (int i = 0; i <= teleportLimitPerFrame; i++) {
                 TeleportationUtil.Teleportation teleportation = tryTeleport(realPartialTicks);
@@ -210,6 +218,12 @@ public class ClientTeleportationManager {
         Minecraft client = Minecraft.getInstance();
         LocalPlayer player = client.player;
         assert player != null;
+        
+        // a player seated on a Sable ship crosses with the ship (IPStraddleSeats); IP's own portal teleport would
+        // race the server's seated crossing and its rejection resync would pull the rider back
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(player)) {
+            return null;
+        }
         
         Vec3 thisFrameEyePos = getPlayerEyePos(partialTicks);
         

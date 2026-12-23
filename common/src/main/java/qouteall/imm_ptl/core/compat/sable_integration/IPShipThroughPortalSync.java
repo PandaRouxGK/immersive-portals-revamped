@@ -475,6 +475,16 @@ public final class IPShipThroughPortalSync {
      * next tracking tick, every entity on such a ship (an elevator car its rider was just handed out of, a contraption)
      * was untracked for that tick and blinked out on the client until it was sent again.
      */
+    /** Whether {@code player} has {@code sub} of {@code shipLevel} synced through a portal right now. */
+    public static boolean isShipSyncedThroughPortal(ServerPlayer player, ServerLevel shipLevel, ServerSubLevel sub) {
+        Map<UUID, Synced> playerSynced = SYNCED.get(player.getUUID());
+        if (playerSynced == null) {
+            return false;
+        }
+        Synced synced = playerSynced.get(sub.getUniqueId());
+        return synced != null && synced.dim.equals(shipLevel.dimension());
+    }
+
     public static void onPlayerLeftLevel(ServerPlayer player, ServerLevel from) {
         if (!isAccessorAvailable()) {
             return;

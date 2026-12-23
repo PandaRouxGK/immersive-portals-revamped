@@ -154,6 +154,17 @@ public abstract class MixinClientLevel implements IEClientWorld {
         ((IEEntity) entity).ip_tickCollidingPortal();
     }
     
+    // A rider (on a Sable seat proxy or an arrived ship) was never ticked as a non-passenger, so its colliding portal
+    // list kept the portal of the dimension it left: every move checked that old portal in the new dimension, found
+    // the destination chunk far away and froze the player's movement ("the other side is not loaded").
+    @Inject(
+        method = "tickPassenger",
+        at = @At("HEAD")
+    )
+    private void onTickPassenger(Entity vehicle, Entity passenger, CallbackInfo ci) {
+        ((IEEntity) passenger).ip_tickCollidingPortal();
+    }
+    
     @Override
     public void ip_resetWorldRendererRef() {
         // 26.x: ClientLevel no longer references a LevelRenderer (only a LevelExtractor), nothing to reset

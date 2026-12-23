@@ -291,13 +291,13 @@ public final class IPStraddleSeatsClient {
                 return arrived.logicalPose().transformPosition(arrival.riderPlot.add(0.0, eyeHeight, 0.0)).subtract(0.0, eyeHeight, 0.0);
             }
         }
-        final SubLevel ship = proxy == null ? null : shipOf(proxy);
-        if (ship == null) {
+        if (proxy == null) {
             return null;
         }
-        // by the eye, as Sable seats a rider on a ship, the eye mapped through the portal (IPStraddleSeats.placeOf)
-        final Vec3 eye = ship.logicalPose().transformPosition(proxy.riderPlot.add(0.0, eyeHeight / proxy.isometry.scale(), 0.0));
-        return proxy.isometry.mapPoint(eye).subtract(0.0, eyeHeight, 0.0);
+        // The proxy entity is positioned by the server every tick at the seat's foot place mapped through the portal
+        // (IPStraddleSeats.placeOf). While the rider is in the destination, the client no longer ticks the ship's copy in
+        // the source dimension: its pose stops moving, so mapping it here would freeze the rider at the plane.
+        return entity.position();
     }
 
     /**

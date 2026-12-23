@@ -12,7 +12,9 @@
     "MixinSableTrackingSystem_PortalHandover",
     "MixinSableTrackingSystem_DimensionAwareSend",
     "MixinSableTracking_EntityRespawn",
-    "IPSubLevelTrackingSystemAccessor"
+    "IPSubLevelTrackingSystemAccessor",
+    "MixinEntity_SeatProxyRider",
+    "MixinEntitySubLevelRotationHelper_SeatProxy"
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",
@@ -21,7 +23,8 @@
     "MixinSableStartTracking_HandoffLatch",
     "MixinSableStopTracking_HandoffLatch",
     "MixinLevelExtractor_StraddleBlockEntities",
-    "MixinSableBlockEntityRenderer_StraddleCut"
+    "MixinSableBlockEntityRenderer_StraddleCut",
+    "MixinLocalPlayer_SeatProxyLook"
   ],
   "injectors": {
     "defaultRequire": 1

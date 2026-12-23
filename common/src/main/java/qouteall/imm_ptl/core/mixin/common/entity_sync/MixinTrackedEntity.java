@@ -222,7 +222,7 @@ public abstract class MixinTrackedEntity implements IETrackedEntity {
             return !keep;
         });
 
-        for (ServerPlayer player : level.players()) {
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             if (player != entity && IPSableCompatHelper.isSablePlotEntityTracked(entity, player, rangeSqr)) {
                 if (seenBy.add(player.connection)) {
                     PacketRedirection.withForceRedirect(

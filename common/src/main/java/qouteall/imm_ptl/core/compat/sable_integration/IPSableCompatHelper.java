@@ -111,13 +111,19 @@ public final class IPSableCompatHelper {
      * own tracker mixin does in vanilla. Returns false when the entity is not in a Sable sub-level.
      */
     public static boolean isSablePlotEntityTracked(Entity entity, ServerPlayer player, double rangeSqr) {
-        if (!(entity.level() instanceof ServerLevel level) || player.level() != level) {
+        if (!(entity.level() instanceof ServerLevel level)) {
             return false;
         }
         try {
             dev.ryanhcode.sable.sublevel.SubLevel sub = dev.ryanhcode.sable.Sable.HELPER.getContaining(entity);
             if (!(sub instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel ship) || ship.isRemoved()) {
                 return false;
+            }
+            if (player.level() != level) {
+                // A player in another dimension who still has this ship synced through a portal keeps its plot
+                // entities on the client (tagged with the ship's level), so the far half can extract them while
+                // the rider is in the destination and the ship is still in its source level.
+                return IPShipThroughPortalSync.isShipSyncedThroughPortal(player, level, ship);
             }
             if (!ship.getTrackingPlayers().contains(player.getUUID())) {
                 return false;

@@ -76,8 +76,15 @@ public final class IPStraddleRenderExtract {
                         if (renderer == null) {
                             continue;
                         }
-                        final BlockEntityRenderState state = dispatcher.tryExtractRenderState(
-                            be, partialTick, null, renderer.shouldRenderOffScreen());
+                        // Extract with the camera in the ship's plot, where the block entity stands: the dispatcher's
+                        // camera is in the destination level, and its distance cull would drop every far block entity.
+                        final Vec3 destCamera = levelState.cameraRenderState == null ? centre : levelState.cameraRenderState.pos;
+                        final Vec3 localCamera = mappedPose.transformPositionInverse(destCamera);
+                        if (!renderer.shouldRender(be, localCamera)) {
+                            continue;
+                        }
+                        final BlockEntityRenderState state = renderer.createRenderState();
+                        renderer.extractRenderState(be, state, partialTick, localCamera, null);
                         if (state == null) {
                             continue;
                         }
