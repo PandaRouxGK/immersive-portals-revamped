@@ -1189,7 +1189,23 @@ public class PortalViewRenderer {
 
         Vec3 cameraPos = mainCameraState.pos;
 
-        List<Portal> portals = collectPortalsToRender(camera, cameraPos, client().level, null);
+        // Seated rider on a straddling Sable ship whose drawn head is past the portal plane: collect the portal from
+        // the point just in front of the plane and keep that portal at the front of the views, so the view through
+        // the portal (IPStraddleSeatView / IPSeatedView) is always available for those ticks. Iris' full-screen seated
+        // view replacement remains behind the documented Iris stub.
+        qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatView.Crossing seatedCrossing = null;
+        if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
+            seatedCrossing = qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatView
+                .crossing(deltaTracker.getGameTimeDeltaPartialTick(false));
+        }
+        Vec3 collectPos = seatedCrossing == null ? cameraPos : seatedCrossing.origin();
+
+        List<Portal> portals = collectPortalsToRender(camera, collectPos, client().level, null);
+        if (seatedCrossing != null && seatedCrossing.portal().isPortalValid()) {
+            Portal seatedPortal = seatedCrossing.portal();
+            portals.remove(seatedPortal);
+            portals.add(0, seatedPortal);
+        }
         if (portals.isEmpty()) {
             return;
         }

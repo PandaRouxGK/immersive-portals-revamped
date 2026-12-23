@@ -5,17 +5,22 @@
 package qouteall.imm_ptl.core.compat.sable_straddle.client;
 
 /**
- * Stub for the two render-backend hooks that block the straddle render pipeline in this tree:
+ * Render-backend isolation for the straddle pipeline in this 26.4.1 tree:
  * <ul>
+ *     <li><b>Sable terrain and block entities</b> are real: {@code IPStraddleTerrainSnapshots} clips Sable's
+ *     {@code PlotSectionMesh.Snapshot} quads on the CPU for the near half and adds the mapped far-half snapshots
+ *     (with destination sky light) through {@code SablePlotTerrainHooks}; {@code IPStraddleRenderExtract} extracts
+ *     far-half block entities into the destination render state and the two Sable block-entity mixins cut the source
+ *     side. No per-ship shader uniform is needed for terrain, so {@link #applyShipClipUniform} stays a no-op.</li>
  *     <li><b>Iris</b>: {@code IrisPortalRenderer} is a no-op stub and cross-portal views are disabled
  *     ({@code CrossPortalViewRendering}); the near-ship translucent overlay pass
- *     ({@code IPStraddleRender.forEachNearShip}) needs the Iris portal-view renderer and shadow-pass check.</li>
- *     <li><b>Sable</b>: the client render mixins that install the per-ship clip uniform, override the ship pose for
- *     far-half projections and feed the far-half sky light are not present in this port yet. The core clip logic
- *     ({@code IPStraddleRender.beginShipDraw/endShipDraw}, CPU clipping, projections, block-entity/entity cuts)
- *     is real and ready for those mixins.</li>
+ *     ({@code IPStraddleRender.forEachNearShip}) needs the Iris portal-view renderer, its shadow-pass check and
+ *     RenderPipelines scissor/shader access, so {@link #irisPortalViewAvailable} stays false.</li>
+ *     <li><b>SubmitNodeCollector</b>: buffered block-entity/entity clipping replaces the old
+ *     {@code MultiBufferSource} path; Sable block entities are handled by extraction and centre cuts instead. The
+ *     generic source-wrapping hooks stay pass-through until a collector-level clipping adapter exists.</li>
  * </ul>
- * When either backend lands, replace only the matching method here; callers stay unchanged.
+ * When a backend lands, replace only the matching method here; callers stay unchanged.
  */
 public final class IPStraddleRenderHooks {
     private IPStraddleRenderHooks() {
@@ -26,9 +31,13 @@ public final class IPStraddleRenderHooks {
         return false;
     }
 
-    /** Whether Sable's client render hooks call the straddle clip/projection API (false: hooks not ported). */
+    /**
+     * Whether the Sable 2.0.6 render adaptation is installed. Terrain and block entities are cut by CPU clipping of
+     * Sable's PlotSectionMesh snapshots ({@code IPStraddleTerrainSnapshots}, {@code IPStraddleRenderExtract} and the
+     * block-entity mixins), so no per-ship shader uniform is required for terrain in this port.
+     */
     public static boolean sableRenderHooksInstalled() {
-        return false;
+        return true;
     }
     /** 26.4.1 render pipelines: installs the ship clip plane into the shader/pipeline. */
     public static boolean applyShipClipUniform(final Object shader, final float[] equation) {

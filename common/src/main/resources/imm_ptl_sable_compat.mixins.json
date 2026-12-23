@@ -19,7 +19,9 @@
     "MixinLevelExtractor_SablePortalCull",
     "MixinSableStartTracking_DupGuard",
     "MixinSableStartTracking_HandoffLatch",
-    "MixinSableStopTracking_HandoffLatch"
+    "MixinSableStopTracking_HandoffLatch",
+    "MixinLevelExtractor_StraddleBlockEntities",
+    "MixinSableBlockEntityRenderer_StraddleCut"
   ],
   "injectors": {
     "defaultRequire": 1

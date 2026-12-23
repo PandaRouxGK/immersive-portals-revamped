@@ -177,6 +177,9 @@ public final class IPStraddleClientSessions {
         IPGlobal.POST_CLIENT_TICK_EVENT.register(IPStraddleParticles::tick);
         // also per frame: the new copy can become drawable between ticks, and both should not show at once
         IPGlobal.PRE_GAME_RENDER_EVENT.register(IPStraddleHandoffLatch::tick);
+        if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
+            IPStraddleTerrainSnapshots.init();
+        }
     }
 
     /**
