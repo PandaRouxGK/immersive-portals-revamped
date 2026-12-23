@@ -8,10 +8,16 @@
   "plugin": "qouteall.imm_ptl.core.compat.IPOptionalModMixinPlugin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "IPLevelPlotAccessor"
+    "IPLevelPlotAccessor",
+    "MixinSableTrackingSystem_PortalHandover",
+    "MixinSableTrackingSystem_DimensionAwareSend",
+    "MixinSableTracking_EntityRespawn"
   ],
   "client": [
-    "IPMinecraftLevelRendererAccessor"
+    "IPMinecraftLevelRendererAccessor",
+    "MixinSableStartTracking_DupGuard",
+    "MixinSableStartTracking_HandoffLatch",
+    "MixinSableStopTracking_HandoffLatch"
   ],
   "injectors": {
     "defaultRequire": 1
