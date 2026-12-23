@@ -8,8 +8,25 @@
   "plugin": "qouteall.imm_ptl.core.compat.IPOptionalModMixinPlugin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "MixinArmInteractionPointHandler_PortalView",
+    "MixinChainConveyorOverlay_PortalView",
+    "MixinChassisRangeDisplay_PortalView",
+    "MixinClipboardClient_PortalView",
+    "MixinCouplingRenderer_PortalView",
+    "MixinDisplayLinkSelection_PortalView",
+    "MixinEjectorTargetHandler_PortalView",
+    "MixinKineticPlacementPreview_PortalView",
+    "MixinOutlinerRenderHandler_PortalView",
     "MixinSchematicsClient_PortalView",
-    "MixinOutlinerRenderHandler_PortalView"
+    "MixinSignalGroupVisualizer_PortalView",
+    "MixinSuperGlueSelectionHandler_PortalView",
+    "MixinSymmetryWandClient_PortalView",
+    "MixinTrackBlockOutline_PortalView",
+    "MixinTrackGraphVisualizer_PortalView",
+    "MixinTrackPlacementPreview_PortalView",
+    "MixinTrainRelocatorClient_PortalView",
+    "MixinValueBoxRenderHandler_PortalView",
+    "MixinZapperClient_PortalView"
   ],
   "injectors": {
     "defaultRequire": 0
