@@ -263,7 +263,10 @@ public abstract class MixinServerGamePacketListenerImpl implements IEServerPlayN
             if (!Shapes.joinIsNotEmpty(shape, activePlayerBBShape, BooleanOp.AND)) {
                 // when a new collision box does not intersect with old bounding box
                 // it's considered as colliding with something new
-                cir.setReturnValue(true);
+                // Immersive Portals Revamped: unless it is behind a portal the move goes into that the player is no
+                // longer listed as colliding with (a fast fall into a floor portal, before the client's crossing)
+                cir.setReturnValue(qouteall.imm_ptl.core.collision.IPMoveCheckPortals.collidesNewAcrossPortals(
+                    player, (net.minecraft.world.level.Level) level, activePlayerBB, activeNewBB));
                 return;
             }
         }

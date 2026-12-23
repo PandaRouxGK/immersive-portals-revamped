@@ -18,6 +18,7 @@ import qouteall.imm_ptl.core.McHelper;
 import qouteall.imm_ptl.core.compat.GravityChangerInterface;
 import qouteall.imm_ptl.core.ducks.IEEntity;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.portal.global_portals.GlobalPortalStorage;
 import qouteall.q_misc_util.Helper;
 import qouteall.q_misc_util.my_util.Plane;
 import qouteall.q_misc_util.my_util.Range;
@@ -56,13 +57,14 @@ public class PortalCollisionHandler {
             // the camera pos is behind this tick pos,
             // this tick pos may go behind the portal before teleportation.
             // use last tick pos to check whether it should collide
-            if (!CollisionHelper.mayEntityCollideWithPortal(
-                entity, p.portal, entity.getEyePosition(0), entity.getBoundingBox()
-            )) {
-                return true;
-            }
-            
-            return false;
+            // Immersive Aeronautics: and this tick pos. After a teleport in a frame, last tick pos is mapped too and
+            // lies behind the portal just landed on. Dropping it there left the first move after a crossing without
+            // the other side's blocks: a player stepping up through a floor portal fell into the stairs.
+            return !CollisionHelper.mayEntityCollideWithPortal(
+                    entity, p.portal, entity.getEyePosition(0), entity.getBoundingBox()
+            ) && !CollisionHelper.mayEntityCollideWithPortal(
+                    entity, p.portal, entity.getEyePosition(1), entity.getBoundingBox()
+            );
         });
     }
     
@@ -105,6 +107,9 @@ public class PortalCollisionHandler {
         for (PortalCollisionEntry portalCollision : portalCollisions) {
             Portal portal = portalCollision.portal;
             Vec3 eyePos = entity.getEyePosition(0);
+            if (isSeenThroughAnother(portal, eyePos, portalCollisions)) {
+                continue;
+            }
             currentMove = handleOtherSideMove(
                 entity, currentMove, portal,
                 originalBoundingBox, portal.transformPoint(eyePos),
@@ -140,6 +145,39 @@ public class PortalCollisionHandler {
 ////        }
         
         return r;
+    }
+    
+    /**
+     * Immersive Portals Revamped: whether {@code portal} lies behind another portal of the entry list, seen from
+     * {@code eyePos} straight on through that one's opening. The space behind the nearer portal is its other side's, so
+     * the farther one's other side does not collide there: a mob falling fast into a floor portal a few blocks above a
+     * dimension stack's floor reached past both in one move, and landed on the blocks behind the stack's floor (the
+     * Nether's roof) under the floor portal.
+     */
+    private static boolean isSeenThroughAnother(Portal portal, Vec3 eyePos, List<PortalCollisionEntry> portalCollisions) {
+        if (portalCollisions.size() < 2) {
+            return false;
+        }
+        Vec3 normal = portal.getNormal();
+        double height = eyePos.subtract(portal.getOriginPos()).dot(normal);
+        if (height <= 0) {
+            return false;
+        }
+        Vec3 onPlane = eyePos.subtract(normal.scale(height));
+        for (PortalCollisionEntry other : portalCollisions) {
+            Portal nearer = other.portal;
+            if (nearer == portal || nearer.level() != portal.level()) {
+                continue;
+            }
+            if (eyePos.subtract(nearer.getOriginPos()).dot(nearer.getNormal()) <= 0) {
+                continue;
+            }
+            Vec3 hit = nearer.rayTrace(eyePos, onPlane);
+            if (hit != null && hit.distanceToSqr(onPlane) > 1.0e-6) {
+                return true;
+            }
+        }
+        return false;
     }
     
     @SuppressWarnings({"UnnecessaryLocalVariable", "deprecation"})
@@ -367,6 +405,12 @@ public class PortalCollisionHandler {
             p -> true
         ).forEach(p -> CollisionHelper.notifyCollidingPortals(p, partialTicks));
         
+        // Immersive Aeronautics: the box search above finds no global portal, so an entity crossing a dimension stack's
+        // floor or ceiling lost its footing on the other side until the end of the next tick.
+        CollisionHelper.notifyCollidingGlobalPortals(
+            entity, GlobalPortalStorage.getGlobalPortals(entity.level()), partialTicks
+        );
+        
         // don't tickCollidingPortal() as it only removes collisions
         
         McHelper.setEyePos(entity, newEyePos, newLastTickEyePos);
@@ -375,6 +419,36 @@ public class PortalCollisionHandler {
     
     public boolean hasCollisionEntry() {
         return !portalCollisions.isEmpty();
+    }
+    
+    /**
+     * Immersive Aeronautics: whether the part of the box behind a colliding portal meets blocks on the portal's other
+     * side.
+     */
+    public boolean hasBlocksBehindPortal(Entity entity, AABB box) {
+        for (PortalCollisionEntry portalCollision : portalCollisions) {
+            Portal portal = portalCollision.portal;
+            
+            if (!portal.getHasCrossPortalCollision()) {
+                continue;
+            }
+            
+            AABB behindPortal = CollisionHelper.clipBox(
+                box, portal.getOriginPos(), portal.getNormal().scale(-1)
+            );
+            if (behindPortal == null) {
+                continue;
+            }
+            
+            AABB boxOtherSide = CollisionHelper.transformBox(portal, behindPortal);
+            for (VoxelShape shape : portal.getDestWorld().getBlockCollisions(entity, boxOtherSide)) {
+                if (!shape.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        
+        return false;
     }
     
     public void notifyCollidingWithPortal(Entity entity, Portal portal) {
@@ -399,6 +473,36 @@ public class PortalCollisionHandler {
     
     public List<Portal> getCollidingPortals() {
         return Helper.mappedListView(portalCollisions, p -> p.portal);
+    }
+    
+    /**
+     * Immersive Portals Revamped: the portals this entity was at lately, each with the last tick it was (its own tick
+     * count), for {@link IPMovePortals}: a move already past a portal's plane still goes into it. Read and written on the
+     * entity's own thread.
+     */
+    private final java.util.Map<Portal, Long> recentPortals = new java.util.IdentityHashMap<>();
+    
+    /** Immersive Portals Revamped: whether the entity has been at a portal lately (entries may be out of date). */
+    public boolean hasRecentPortals() {
+        return !recentPortals.isEmpty();
+    }
+    
+    /** Immersive Portals Revamped: notes that the entity is at {@code portal} now. */
+    public void noteAt(Entity entity, Portal portal) {
+        recentPortals.put(portal, (long) getTiming(entity));
+    }
+    
+    /**
+     * Immersive Portals Revamped: the portals the entity was at in its last {@code ticks} ticks, those removed since left
+     * out; a view, read before the next {@link #noteAt}.
+     */
+    public java.util.Set<Portal> recentPortals(Entity entity, int ticks) {
+        if (recentPortals.isEmpty()) {
+            return java.util.Set.of();
+        }
+        long now = getTiming(entity);
+        recentPortals.entrySet().removeIf(e -> now - e.getValue() > ticks || e.getValue() > now || e.getKey().isRemoved());
+        return java.util.Collections.unmodifiableSet(recentPortals.keySet());
     }
     
     public static Vec3 getOffsetForPushingBoxOutOfAABB(

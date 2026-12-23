@@ -112,6 +112,12 @@ public abstract class MixinEntity implements IEEntity, ImmPtlEntityExtension {
             return Vec3.ZERO;
         }
         
+        // Immersive Portals Revamped: every move collides with the portals it goes into, found from the move itself,
+        // not only with those on the entity's list, which is a tick behind (IPMovePortals)
+        if (IPGlobal.crossPortalCollision && !(entity instanceof Portal)) {
+            qouteall.imm_ptl.core.collision.IPMovePortals.forMove(entity, attemptedMove);
+        }
+        
         if (!IPGlobal.crossPortalCollision
             || ip_portalCollisionHandler == null
             || !ip_portalCollisionHandler.hasCollisionEntry()

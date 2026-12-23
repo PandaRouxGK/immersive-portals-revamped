@@ -1,6 +1,8 @@
 package qouteall.imm_ptl.core.platform_specific;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
@@ -20,6 +22,14 @@ public class IPModEntry implements ModInitializer {
     @Override
     public void onInitialize() {
         registerFabricNetworking();
+
+        // Immersive Portals Revamped: keep the per-level portal index in step with loaded portals (IPPortalIndex)
+        ServerEntityEvents.ENTITY_LOAD.register((entity, level) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityJoinLevel(level, entity));
+        ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityLeaveLevel(level, entity));
+        ServerLevelEvents.UNLOAD.register((server, level) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.onLevelUnload(level));
 
         IPModMain.registerTicketTypes(
             (id, ticketType) -> Registry.register(BuiltInRegistries.TICKET_TYPE, id, ticketType)

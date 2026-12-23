@@ -423,6 +423,22 @@ public class CollisionHelper {
         Profiler.get().pop();
     }
     
+    /**
+     * Immersive Aeronautics: global portals (a dimension stack's floor and ceiling) are not in the entity lists, so
+     * {@link #notifyCollidingPortals} never finds an entity for them through a box search.
+     */
+    public static void notifyCollidingGlobalPortals(Entity entity, List<Portal> globalPortals, float partialTick) {
+        AABB entityBoundingBoxStretched = getStretchedBoundingBox(entity);
+        for (Portal globalPortal : globalPortals) {
+            AABB globalPortalBoundingBox = globalPortal.getBoundingBox();
+            if (entityBoundingBoxStretched.intersects(globalPortalBoundingBox)) {
+                if (canCollideWithPortal(entity, globalPortal, partialTick)) {
+                    ((IEEntity) entity).ip_notifyCollidingWithPortal(globalPortal);
+                }
+            }
+        }
+    }
+    
     public static void init() {
         IPPlatform.get().registerEndServerTick((server) -> {
             for (ServerLevel world : server.getAllLevels()) {

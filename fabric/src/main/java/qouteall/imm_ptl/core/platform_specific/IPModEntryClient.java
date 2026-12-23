@@ -1,6 +1,7 @@
 package qouteall.imm_ptl.core.platform_specific;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 import net.fabricmc.fabric.api.client.networking.v1.ClientLoginConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -72,6 +73,14 @@ public class IPModEntryClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         registerFabricClientNetworking();
+
+        // Immersive Portals Revamped: keep the per-level portal index in step with loaded portals (IPPortalIndex)
+        ClientEntityEvents.ENTITY_LOAD.register((entity, level) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityJoinLevel(level, entity));
+        ClientEntityEvents.ENTITY_UNLOAD.register((entity, level) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityLeaveLevel(level, entity));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
+            qouteall.imm_ptl.core.collision.IPPortalIndex.clearAll());
 
         IPModMainClient.init();
         

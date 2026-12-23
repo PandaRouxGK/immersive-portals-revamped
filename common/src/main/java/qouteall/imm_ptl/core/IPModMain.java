@@ -84,6 +84,8 @@ public class IPModMain {
         ServerTeleportationManager.init();
         
         CollisionHelper.init();
+        // Immersive Portals Revamped: the portals of each level, for the search of a move's portals
+        qouteall.imm_ptl.core.collision.IPPortalIndex.init();
         
         PortalExtension.init();
         
