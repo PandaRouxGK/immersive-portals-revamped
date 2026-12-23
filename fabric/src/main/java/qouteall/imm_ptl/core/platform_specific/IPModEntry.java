@@ -18,6 +18,31 @@ import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.q_misc_util.Helper;
 
 public class IPModEntry implements ModInitializer {
+        // Catnip networking shim used by the Create integration: route Create's payloads over Fabric networking
+        net.createmod.catnip.platform.CatnipServices.setNetwork(new net.createmod.catnip.platform.CatnipServices.Sender() {
+            @Override
+            public void sendToServer(final net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+                net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(payload);
+            }
+
+            @Override
+            public void sendToClient(final net.minecraft.server.level.ServerPlayer player,
+                                     final net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+                net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
+            }
+
+            @Override
+            public void sendToClientsTrackingEntity(final net.minecraft.world.entity.Entity entity,
+                                                    final net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+                if (entity.level().getServer() == null) {
+                    return;
+                }
+                for (final net.minecraft.server.level.ServerPlayer player : entity.level().getServer().getPlayerList().getPlayers()) {
+                    net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
+                }
+            }
+        });
+
 
     @Override
     public void onInitialize() {
