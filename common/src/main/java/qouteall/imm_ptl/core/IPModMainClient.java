@@ -73,6 +73,7 @@ public class IPModMainClient {
         
         IPFlywheelCompat.init();
         IPPortingLibCompat.init();
+        qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleClientSessions.init();
     
         GuiPortalRendering._init();
         
