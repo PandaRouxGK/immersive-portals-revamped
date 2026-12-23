@@ -15,6 +15,7 @@
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",
+    "MixinLevelExtractor_SablePortalCull",
     "MixinSableStartTracking_DupGuard",
     "MixinSableStartTracking_HandoffLatch",
     "MixinSableStopTracking_HandoffLatch"
