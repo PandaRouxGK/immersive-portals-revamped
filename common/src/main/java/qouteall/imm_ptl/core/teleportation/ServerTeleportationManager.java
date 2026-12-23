@@ -219,6 +219,9 @@ public class ServerTeleportationManager {
             teleportPlayer(player, dimensionTo, newEyePos);
             
             portal.onEntityTeleportedOnServer(player);
+            qouteall.imm_ptl.core.compat.sable_integration.IPPhysicsStaffHooks.onServerPlayerTeleported(
+                player, dimensionBefore, portal
+            );
             
             ScaleUtils.onServerEntityTeleported(player, portal);
             

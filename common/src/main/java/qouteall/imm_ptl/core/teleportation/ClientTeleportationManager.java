@@ -368,6 +368,9 @@ public class ClientTeleportationManager {
         }
         
         ScaleUtils.onClientPlayerTeleported(portal);
+
+        // Immersive Aeronautics: a physics staff drag turns with the player's view
+        qouteall.imm_ptl.core.compat.sable_integration.IPPhysicsStaffHooks.onClientPlayerTeleported(portal);
         
         player.connection.send(IPPlatform.get().createC2SPacket(
             new ImmPtlNetworking.TeleportPacket(
