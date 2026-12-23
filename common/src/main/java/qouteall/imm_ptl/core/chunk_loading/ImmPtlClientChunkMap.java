@@ -38,7 +38,10 @@ import java.util.function.Function;
  * This use map to store the chunk references, to eliminate such limitation.
  * (Two maps, one for main thread and one for other threads)
  */
+import qouteall.imm_ptl.core.compat.sable_integration.IPSableClientPlotChunks;
+
 @IPVanillaCopy
+
 public class ImmPtlClientChunkMap extends ClientChunkCache {
     private static final Logger LOGGER = LogManager.getLogger();
     
@@ -108,6 +111,7 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
     @Override
     public void drop(ChunkPos chunkPos) {
         Validate.isTrue(Thread.currentThread() == mainThread);
+        IPSableClientPlotChunks.onChunkDropped(this.level, chunkPos);
         
 //        LOGGER.info("unload {} {}", level, chunkPos);
         
@@ -146,6 +150,10 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
     
     @Override
     public LevelChunk getChunk(int x, int z, ChunkStatus chunkStatus, boolean create) {
+        LevelChunk plotChunk = IPSableClientPlotChunks.plotChunk(this.level, x, z);
+        if (plotChunk != null) {
+            return plotChunk;
+        }
         return readChunkMap(chunkMap -> {
             LevelChunk chunk = chunkMap.get(ChunkPos.pack(x, z));
             if (chunk != null) {
@@ -212,6 +220,7 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
         }
         
         this.level.onChunkLoaded(new ChunkPos(x, z));
+        IPSableClientPlotChunks.onChunkLoaded(this.level, worldChunk);
         O_O.postClientChunkLoadEvent(worldChunk);
         SodiumInterface.invoker.onClientChunkLoaded(level, x, z);
         clientChunkLoadSignal.emit(worldChunk);
