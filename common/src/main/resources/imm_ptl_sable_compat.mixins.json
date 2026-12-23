@@ -1,0 +1,20 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "qouteall.imm_ptl.core.compat.mixin_sable",
+  "overwrites": {
+    "conformVisibility": true
+  },
+  "plugin": "qouteall.imm_ptl.core.compat.IPOptionalModMixinPlugin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "IPLevelPlotAccessor",
+    "IPVanillaChunkedSubLevelRenderDataAccessor"
+  ],
+  "client": [
+    "IPMinecraftLevelRendererAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
