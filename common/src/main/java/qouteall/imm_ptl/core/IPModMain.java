@@ -112,6 +112,7 @@ public class IPModMain {
         }
         if (EarlyPlatformCheck.isModLoaded("create")) {
             qouteall.imm_ptl.core.compat.create_integration.IPCreatePortalEdges.init();
+            qouteall.imm_ptl.core.compat.create_integration.IPCreatePortalTrackProvider.register();
         }
         SubCommandArgumentType.init();
         TimingFunctionArgumentType.init();

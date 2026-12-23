@@ -53,6 +53,8 @@
     "MixinCarriageContraptionEntity_TrainSides",
     "MixinCarriageContraption_SeamlessCrossing",
     "MixinCarriageContraptionEntity_SeamlessCrossing",
-    "MixinCarriageSyncData_JoinRunningCarriage"
+    "MixinCarriageSyncData_JoinRunningCarriage",
+    "MixinCarriage_RiderHandOver",
+    "MixinContraptionCollider_JumpGuard"
   ]
 }
