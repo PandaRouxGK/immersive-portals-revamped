@@ -35,4 +35,12 @@ public final class IPShipThroughPortalSync {
 
     public static void onShipLeftDimension(MinecraftServer server, UUID shipId, ResourceKey<Level> dimension) {
     }
+
+    /** Stub until the full entity sync port: no redirected resend on hand-off. */
+    public static void resendLastPose(ServerLevel level, ServerSubLevel sub) {
+    }
+
+    /** Stub until the full entity sync port: stock Sable tracking after a hand-off. */
+    public static void onShipArrived(ServerLevel level, ServerSubLevel sub) {
+    }
 }

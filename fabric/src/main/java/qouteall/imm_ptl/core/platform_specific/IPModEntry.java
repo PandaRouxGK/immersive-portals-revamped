@@ -29,9 +29,11 @@ public class IPModEntry implements ModInitializer {
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) ->
             qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityLeaveLevel(level, entity));
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
-            if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")
-                && entity instanceof qouteall.imm_ptl.core.portal.Portal) {
-                qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalAnchors.onEntityJoinLevel(level, entity);
+            if (qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
+                if (entity instanceof qouteall.imm_ptl.core.portal.Portal) {
+                    qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalAnchors.onEntityJoinLevel(level, entity);
+                }
+                qouteall.imm_ptl.core.compat.sable_straddle.IPStraddleSeats.onEntityLoad(level, entity);
             }
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
