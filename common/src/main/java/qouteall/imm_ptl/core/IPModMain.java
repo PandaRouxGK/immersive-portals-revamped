@@ -104,6 +104,7 @@ public class IPModMain {
                 PortalCommand.register(dispatcher, ctx);
                 if (EarlyPlatformCheck.isModLoaded("sable")) {
                     qouteall.imm_ptl.core.compat.ship_portals.IPShipPortalCommand.register(dispatcher);
+                    qouteall.imm_ptl.core.compat.sable_straddle.IPStraddleCommand.register(dispatcher);
                 }
             }
         );
