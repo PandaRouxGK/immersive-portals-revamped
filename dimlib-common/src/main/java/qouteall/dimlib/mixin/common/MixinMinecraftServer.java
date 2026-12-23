@@ -1,0 +1,208 @@
+package qouteall.dimlib.mixin.common;
+
+import com.google.common.collect.Maps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.util.thread.ReentrantBlockableEventLoop;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import org.apache.commons.lang3.Validate;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import qouteall.dimlib.api.DimensionAPI;
+import qouteall.dimlib.ducks.IMinecraftServer;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+
+@Mixin(MinecraftServer.class)
+public abstract class MixinMinecraftServer
+    extends ReentrantBlockableEventLoop<TickTask> implements IMinecraftServer {
+    
+    public MixinMinecraftServer(String name) {
+        super(name, false);
+        throw new RuntimeException();
+    }
+    
+    @Mutable
+    @Shadow
+    @Final
+    private Map<ResourceKey<Level>, ServerLevel> levels;
+    
+    @Shadow
+    public abstract boolean isStopped();
+    
+    @Shadow
+    public abstract boolean isDedicatedServer();
+    
+    @Shadow
+    @Final
+    protected LevelStorageSource.LevelStorageAccess storageSource;
+    
+    @Shadow
+    @Final
+    private Executor executor;
+    
+    @Shadow
+    protected abstract void waitUntilNextTick();
+    
+    @Shadow
+    @Final
+    private WorldGenSettings worldGenSettings;
+    
+    @Unique
+    private boolean ip_canDirectlyRegisterDimension = false;
+    
+    @Unique
+    private boolean ip_finishedCreatingWorlds = false;
+    
+    @Unique
+    private List<Runnable> dimlib_taskList;
+    
+    @Inject(method = "createLevels()V", at = @At("HEAD"))
+    private void onBeforeCreateWorlds(CallbackInfo ci) {
+        Validate.isTrue(
+            !ip_canDirectlyRegisterDimension, "invalid server initialization status"
+        );
+        ip_canDirectlyRegisterDimension = true;
+        
+        DimensionAPI.SERVER_DIMENSIONS_LOAD_EVENT.invoker().run(
+            (MinecraftServer) (Object) this
+        );
+        
+        ip_canDirectlyRegisterDimension = false;
+    }
+    
+    @Inject(
+        method = "createLevels()V",
+        at = @At("RETURN")
+    )
+    private void onFinishedLoadingAllWorlds(
+        CallbackInfo ci
+    ) {
+        ip_finishedCreatingWorlds = true;
+    }
+    
+    @Override
+    public void dimlib_addDimensionToWorldMap(ResourceKey<Level> dim, ServerLevel world) {
+        Map<ResourceKey<Level>, ServerLevel> oldMap = this.levels;
+        if (oldMap != null && oldMap.getClass() != LinkedHashMap.class) {
+            // Preserve custom Map wrappers installed by other mods (e.g. mc-worlds LazyLevelMap)
+            try {
+                oldMap.put(dim, world);
+                return;
+            }
+            catch (UnsupportedOperationException ignored) {
+                // Fall back to copy-on-write replacement if the wrapper is unmodifiable
+            }
+        }
+        
+        // use read-copy-update to avoid concurrency issues
+        LinkedHashMap<ResourceKey<Level>, ServerLevel> newMap =
+            Maps.<ResourceKey<Level>, ServerLevel>newLinkedHashMap();
+        
+        if (oldMap != null) {
+            newMap.putAll(oldMap);
+        }
+        newMap.put(dim, world);
+        
+        this.levels = newMap;
+    }
+    
+    @Override
+    public void dimlib_removeDimensionFromWorldMap(ResourceKey<Level> dimension) {
+        Map<ResourceKey<Level>, ServerLevel> oldMap = this.levels;
+        if (oldMap != null && oldMap.getClass() != LinkedHashMap.class) {
+            // Preserve custom Map wrappers installed by other mods (e.g. mc-worlds LazyLevelMap)
+            try {
+                oldMap.remove(dimension);
+                return;
+            }
+            catch (UnsupportedOperationException ignored) {
+                // Fall back to copy-on-write replacement if the wrapper is unmodifiable
+            }
+        }
+        
+        // use read-copy-update to avoid concurrency issues
+        LinkedHashMap<ResourceKey<Level>, ServerLevel> newMap =
+            Maps.<ResourceKey<Level>, ServerLevel>newLinkedHashMap();
+        
+        if (oldMap != null) {
+            for (Map.Entry<ResourceKey<Level>, ServerLevel> entry : oldMap.entrySet()) {
+                if (!entry.getKey().equals(dimension)) {
+                    newMap.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        
+        this.levels = newMap;
+    }
+    
+    @Override
+    public boolean dimlib_pollTask() {
+        return pollTask();
+    }
+    
+    @Override
+    public WorldGenSettings dimlib_getWorldGenSettings() {
+        return worldGenSettings;
+    }
+    
+    @Override
+    public boolean dimlib_getCanDirectlyRegisterDimensions() {
+        return ip_canDirectlyRegisterDimension;
+    }
+    
+    @Override
+    public boolean dimlib_getIsFinishedCreatingWorlds() {
+        return ip_finishedCreatingWorlds;
+    }
+    
+    @Override
+    public LevelStorageSource.LevelStorageAccess dimlib_getStorageSource() {
+        return storageSource;
+    }
+    
+    @Override
+    public Executor dimlib_getExecutor() {
+        return executor;
+    }
+    
+    @Override
+    public void dimlib_waitUntilNextTick() {
+        Validate.isTrue(!runningTask());
+        
+        waitUntilNextTick();
+    }
+    
+    @Override
+    public void dimlib_addTask(Runnable task) {
+        if (dimlib_taskList == null) {
+            dimlib_taskList = new ArrayList<>();
+        }
+        
+        dimlib_taskList.add(task);
+    }
+    
+    @Override
+    public void dimlib_processTasks() {
+        if (dimlib_taskList != null) {
+            for (Runnable task : dimlib_taskList) {
+                task.run();
+            }
+            dimlib_taskList = null;
+        }
+    }
+}

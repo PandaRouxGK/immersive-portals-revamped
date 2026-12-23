@@ -1,0 +1,48 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+}
+
+version = project.dimlib_mod_version + '+mc' + project.minecraft_version
+group = 'qouteall.dimlib'
+
+base {
+    archivesName = 'dimlib'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+}
+
+tasks.named('compileJava', JavaCompile) {
+    source(project(':dimlib-common').sourceSets.main.allJava)
+}
+
+tasks.named('processResources', ProcessResources) {
+    from(project(':dimlib-common').sourceSets.main.resources)
+    def ver = project.version
+    inputs.property 'version', ver
+
+    filesMatching('fabric.mod.json') {
+        expand(['version': ver]) {
+            escapeBackslash = true
+        }
+    }
+}
+
+java {
+    withSourcesJar()
+}
+
+tasks.named('sourcesJar', Jar) {
+    from(project(':dimlib-common').sourceSets.main.allSource)
+}
+
+jar {
+    from(project(':dimlib-common').file('LICENSE'))
+    archiveFileName = "dimlib-${project.version}-fabric.jar"
+}

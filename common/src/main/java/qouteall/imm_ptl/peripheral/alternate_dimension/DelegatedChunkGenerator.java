@@ -1,0 +1,169 @@
+package qouteall.imm_ptl.peripheral.alternate_dimension;
+
+import com.mojang.datafixers.util.Pair;
+import com.mojang.serialization.MapCodec;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderSet;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.util.random.WeightedList;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeGenerationSettings;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.MobSpawnSettings;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.NoiseColumn;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import qouteall.imm_ptl.core.miscellaneous.IPVanillaCopy;
+
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
+
+@IPVanillaCopy
+public abstract class DelegatedChunkGenerator extends ChunkGenerator {
+    
+    protected ChunkGenerator delegate;
+    protected BiomeSource biomeSource_;
+    
+    public DelegatedChunkGenerator(
+        BiomeSource biomeSource,
+        ChunkGenerator delegate
+    ) {
+        super(biomeSource);
+        this.delegate = delegate;
+        this.biomeSource_ = biomeSource;
+    }
+    
+    @Override
+    public void spawnOriginalMobs(WorldGenRegion region) {
+        delegate.spawnOriginalMobs(region);
+    }
+    
+    @Override
+    public int getGenDepth() {
+        return delegate.getGenDepth();
+    }
+    
+    @Override
+    public @NotNull CompletableFuture<ChunkAccess> buildTerrain(
+        ChunkAccess chunkAccess,
+        Blender blender,
+        RandomState randomState,
+        StructureManager structureManager,
+        @Nullable WorldGenRegion worldGenRegion,
+        Set<Holder<Biome>> possibleBiomes
+    ) {
+        return delegate.buildTerrain(
+            chunkAccess, blender, randomState, structureManager, worldGenRegion, possibleBiomes
+        );
+    }
+    
+    @Override
+    public int getSeaLevel() {
+        return delegate.getSeaLevel();
+    }
+    
+    @Override
+    public int getMinY() {
+        return delegate.getMinY();
+    }
+    
+    @Override
+    public NoiseColumn getBaseColumn(int i, int j, LevelHeightAccessor levelHeightAccessor, RandomState randomState) {
+        return delegate.getBaseColumn(i, j, levelHeightAccessor, randomState);
+    }
+    
+    @Override
+    public void addDebugScreenInfo(BiConsumer<String, String> addFact, RandomState randomState, BlockPos blockPos, SamplerContext samplerContext) {
+        delegate.addDebugScreenInfo(addFact, randomState, blockPos, samplerContext);
+    }
+    
+    @Override
+    public ChunkGeneratorStructureState createState(HolderLookup<StructureSet> holderLookup, RandomState randomState, long l) {
+        return super.createState(holderLookup, randomState, l);
+    }
+    
+    @Override
+    public CompletableFuture<ChunkAccess> createBiomes(NoiseBiomeResolver noiseBiomeResolver, RandomState randomState, ChunkAccess chunkAccess) {
+        return super.createBiomes(noiseBiomeResolver, randomState, chunkAccess);
+    }
+    
+    @Override
+    public CompletableFuture<ChunkAccess> createStructures(HolderGetter.Provider provider, ChunkGeneratorStructureState chunkGeneratorStructureState, StructureManager structureManager, ChunkAccess chunkAccess, StructureTemplateManager structureTemplateManager, ResourceKey<Level> level) {
+        return super.createStructures(provider, chunkGeneratorStructureState, structureManager, chunkAccess, structureTemplateManager, level);
+    }
+    
+    @Override
+    public void applyBiomeDecoration(WorldGenLevel worldGenLevel, ChunkAccess chunkAccess, StructureManager structureManager) {
+        delegate.applyBiomeDecoration(worldGenLevel, chunkAccess, structureManager);
+    }
+    
+    @Override
+    public Optional<Identifier> getTypeNameForDataFixer() {
+        return delegate.getTypeNameForDataFixer();
+    }
+    
+    @Nullable
+    @Override
+    public Pair<BlockPos, Holder<Structure>> findNearestMapStructure(ServerLevel serverLevel, HolderSet<Structure> holderSet, BlockPos blockPos, int i, boolean bl) {
+        return delegate.findNearestMapStructure(serverLevel, holderSet, blockPos, i, bl);
+    }
+    
+    @Override
+    public int getSpawnHeight(LevelHeightAccessor level) {
+        return delegate.getSpawnHeight(level);
+    }
+    
+    @Override
+    public BiomeSource getBiomeSource() {
+        return delegate.getBiomeSource();
+    }
+    
+    @Override
+    public WeightedList<MobSpawnSettings.SpawnerData> getMobsAt(Level level, StructureManager structureManager, MobCategory mobCategory, BlockPos blockPos) {
+        return delegate.getMobsAt(level, structureManager, mobCategory, blockPos);
+    }
+    
+    @Override
+    public void createReferences(WorldGenLevel worldGenLevel, StructureManager structureManager, ChunkAccess chunkAccess) {
+        delegate.createReferences(worldGenLevel, structureManager, chunkAccess);
+    }
+    
+    @Override
+    public int getFirstFreeHeight(int i, int j, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState) {
+        return delegate.getFirstFreeHeight(i, j, types, levelHeightAccessor, randomState);
+    }
+    
+    @Override
+    public int getFirstOccupiedHeight(int i, int j, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState) {
+        return delegate.getFirstOccupiedHeight(i, j, types, levelHeightAccessor, randomState);
+    }
+    
+    @Override
+    public BiomeGenerationSettings getBiomeGenerationSettings(Holder<Biome> holder) {
+        return delegate.getBiomeGenerationSettings(holder);
+    }
+}

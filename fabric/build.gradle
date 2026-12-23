@@ -1,0 +1,123 @@
+plugins {
+    id 'net.fabricmc.fabric-loom'
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+evaluationDependsOn(':dimlib-fabric')
+
+loom {
+    accessWidenerPath = file('src/main/resources/imm_ptl.accesswidener')
+
+    mods {
+        'immersive_portals' {
+            sourceSet sourceSets.main
+        }
+        'dimlib' {
+            sourceSet project(':dimlib-fabric').sourceSets.main
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    api("me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}") {
+        exclude(group: 'net.fabricmc.fabric-api')
+    }
+    include "me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}"
+
+    compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+    localRuntime "com.terraformersmc:modmenu:${project.modmenu_version}"
+
+    compileOnly "${project.sodium_fabric_path}"
+    compileOnly "${project.iris_fabric_path}"
+
+    api project(':dimlib-fabric')
+    include project(':dimlib-fabric')
+
+    if (project.enable_sodium.equals('true')) {
+        localRuntime "${project.sodium_fabric_path}"
+    }
+    if (project.enable_iris.equals('true')) {
+        localRuntime "${project.iris_fabric_path}"
+    }
+
+    testImplementation(platform('org.junit:junit-bom:5.10.0'))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    testImplementation("me.shedaniel.cloth:cloth-config-fabric:${project.cloth_config_version}") {
+        exclude(group: 'net.fabricmc.fabric-api')
+    }
+    testImplementation "${project.sodium_fabric_path}"
+    testImplementation "${project.iris_fabric_path}"
+}
+
+tasks.named('compileJava', JavaCompile) {
+    source(project(':common').sourceSets.main.allJava)
+}
+
+tasks.named('processResources', ProcessResources) {
+    from(project(':common').sourceSets.main.resources)
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+tasks.named('compileTestJava', JavaCompile) {
+    source(project(':common').sourceSets.test.allJava)
+}
+
+tasks.named('processTestResources', ProcessResources) {
+    from(project(':common').sourceSets.test.resources)
+}
+
+test {
+    useJUnitPlatform()
+    failOnNoDiscoveredTests = false
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
+}
+
+java {
+    withSourcesJar()
+}
+
+tasks.named('sourcesJar', Jar) {
+    from(project(':common').sourceSets.main.allSource)
+}
+
+jar {
+    from(rootProject.file('LICENSE')) {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    from(rootProject.file('LICENSE-APACHE')) {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    from(rootProject.file('NOTICE')) {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    from(rootProject.file('LICENSING.md')) {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+    archiveFileName = "${project.archives_base_name}-${project.mod_version}-mc${project.minecraft_version}-fabric.jar"
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+        }
+    }
+}

@@ -26,6 +26,7 @@ run/
 run_server/
 
 compiler_output/
+deps/
 
 # macOS droppings
 
@@ -37,11 +38,8 @@ compiler_output/
 
 # whatever
 logs/
-# a log pasted for the current session
-/LOG.txt
-/latest.log
 /deps_unused/
-/deps
+/deps/
 
 /misc/mesh_to_visualize.json
 
@@ -49,22 +47,8 @@ logs/
 
 crowdin-translate-1.2.jar
 src/main/resources/immersive_portals.timestamp
-/libs/
-/runs/
-
-# Reference material for the Immersive Aeronautics reconstruction (binaries and derivable output)
-/*.jar
-/reference/upstream-jar/
-/reference/decompiled-upstream/
-
-# ipa_rapier natives: build tree, cargo cache, and the built libraries (scripts/build-natives.sh)
-/natives/target/
-/natives/.cargo-cache/
-/src/main/resources/natives/ipa_rapier/ipa_rapier_*
-/src/main/resources/natives/ipa_rapier/SOURCE-HASH
-__pycache__/
-
-# Private: the notes repository (ipa-notes) and its links; only for the public repository, where docs/ is not tracked
-/CLAUDE.md
-/docs
-/reference
+build-errors.log
+errors.compact.txt
+run/
+build/
+.gradle/

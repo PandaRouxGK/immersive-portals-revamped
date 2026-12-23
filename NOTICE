@@ -1,7 +1,20 @@
-Immersive Portals Revamped
-Copyright 2026 Alex Guha
+Immersive Portals Revamped - Fabric 26.4.1 port (port/26.4.1)
+Copyright 2026 Alex Guha and PandaRouxGK port contributors
 
 Required Notice: Copyright 2026 Alex Guha
+
+This repository is a Fabric 26.4.1 port. It is based on:
+
+- Immersive Portals Revamped by Alex Guha (main commit 064d530c, v2.10.8);
+- Immersive Portals Continued by TIGXR Labs (branch port-26.4.1, commit 1c6edf36),
+  Copyright TIGXR Labs and contributors, Apache License 2.0
+  (https://github.com/TIGXR/ImmersivePortals-). The Fabric 26.4.1 build files, the
+  Minecraft 26.4.1 core and the Fabric entry points come from that work, with changes
+  made for this port. Original Apache-2.0 notices are kept.
+
+The port keeps the licences below unchanged. Changes made for the Fabric 26.4.1 port are
+noted in commits and file headers. It is for personal use only: no public jar or release
+is published, and it is not presented as an alternative to Alex Guha's mod.
 
 This product contains code under two licences:
 
