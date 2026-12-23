@@ -105,6 +105,32 @@ public final class IPSableCompatHelper {
         return hull.inflate(margin);
     }
 
+    /**
+     * Whether a player should track a plot-space entity (a Sable ship entity): Sable tracks the ship for the player,
+     * the entity is in the player's level, and the mapped world position is within {@code rangeSqr} on x/z, as Sable's
+     * own tracker mixin does in vanilla. Returns false when the entity is not in a Sable sub-level.
+     */
+    public static boolean isSablePlotEntityTracked(Entity entity, ServerPlayer player, double rangeSqr) {
+        if (!(entity.level() instanceof ServerLevel level) || player.level() != level) {
+            return false;
+        }
+        try {
+            dev.ryanhcode.sable.sublevel.SubLevel sub = dev.ryanhcode.sable.Sable.HELPER.getContaining(entity);
+            if (!(sub instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel ship) || ship.isRemoved()) {
+                return false;
+            }
+            if (!ship.getTrackingPlayers().contains(player.getUUID())) {
+                return false;
+            }
+            net.minecraft.world.phys.Vec3 mapped = ship.logicalPose().transformPosition(entity.position());
+            double dx = player.getX() - mapped.x;
+            double dz = player.getZ() - mapped.z;
+            return dx * dx + dz * dz <= rangeSqr;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static List<ServerPlayer> getPlayersMerged(ChunkMap chunkMap, ServerLevel level, ChunkPos pos, boolean boundaryOnly) {
         List<ServerPlayer> ipPlayers = ImmPtlChunkTracking.getPlayersViewingChunk(level.dimension(), pos.x(), pos.z(), boundaryOnly);
         if (boundaryOnly) {

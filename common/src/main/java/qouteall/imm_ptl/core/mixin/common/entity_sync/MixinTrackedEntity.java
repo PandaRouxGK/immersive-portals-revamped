@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import qouteall.imm_ptl.core.chunk_loading.ImmPtlChunkTracking;
+import qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper;
 import qouteall.imm_ptl.core.ducks.IEChunkMap;
 import qouteall.imm_ptl.core.ducks.IEEntityTrackerEntry;
 import qouteall.imm_ptl.core.ducks.IETrackedEntity;
@@ -150,6 +151,10 @@ public abstract class MixinTrackedEntity implements IETrackedEntity {
     @IPVanillaCopy
     @Override
     public void ip_updateEntityTrackingStatus() {
+        if (IPSableCompatHelper.isPlotSpacePosition(entity.getX(), entity.getZ())) {
+            ip_updateSablePlotEntityTrackingStatus();
+            return;
+        }
         IEChunkMap chunkMap = (IEChunkMap)
             ((ServerLevel) entity.level()).getChunkSource().chunkMap;
         
@@ -194,6 +199,41 @@ public abstract class MixinTrackedEntity implements IETrackedEntity {
         }
     }
     
+    /**
+     * Entity in Sable's plot space (on a ship): IP's chunk watch records do not know its plot chunk. Sable's tracker
+     * covers it: the ship is tracked for the player and the mapped world position is in range (Sable's vanilla
+     * {@code TrackedEntityMixin}). Keep the same pairing and packet redirect as other entities.
+     */
+    @Unique
+    private void ip_updateSablePlotEntityTrackingStatus() {
+        final ServerLevel level = (ServerLevel) entity.level();
+        final double range = getEffectiveRange();
+        final double rangeSqr = range * range;
+
+        seenBy.removeIf(connection -> {
+            ServerPlayer player = connection.getPlayer();
+            boolean keep = IPSableCompatHelper.isSablePlotEntityTracked(entity, player, rangeSqr);
+            if (!keep) {
+                PacketRedirection.withForceRedirect(
+                    level,
+                    () -> this.serverEntity.removePairing(player)
+                );
+            }
+            return !keep;
+        });
+
+        for (ServerPlayer player : level.players()) {
+            if (player != entity && IPSableCompatHelper.isSablePlotEntityTracked(entity, player, rangeSqr)) {
+                if (seenBy.add(player.connection)) {
+                    PacketRedirection.withForceRedirect(
+                        level,
+                        () -> this.serverEntity.addPairing(player)
+                    );
+                }
+            }
+        }
+    }
+
     @Unique
     private static boolean watches(
         Entity entity,
