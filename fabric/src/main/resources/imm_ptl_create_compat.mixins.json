@@ -30,5 +30,23 @@
   ],
   "injectors": {
     "defaultRequire": 0
-  }
+  },
+  "mixins": [
+    "IPBeltInventoryAccessor",
+    "IPBlockHoldInteractionAccessor",
+    "IPCarriageAccessor",
+    "IPContraptionInteractorsAccessor",
+    "IPControlledContraptionAccessor",
+    "IPControlsContextAccessor",
+    "IPElevatorColumnAccessor",
+    "IPElevatorContraptionAccessor",
+    "IPLevelRendererSectionInvoker",
+    "IPLinearActuatorAccessor",
+    "IPPhysicsStaffBeamAccessor",
+    "IPPhysicsStaffClientHandlerAccessor",
+    "IPPhysicsStaffDragSessionAccessor",
+    "IPPhysicsStaffServerHandlerAccessor",
+    "IPPipeConnectionAccessor",
+    "IPRotationPropagatorInvoker"
+  ]
 }
