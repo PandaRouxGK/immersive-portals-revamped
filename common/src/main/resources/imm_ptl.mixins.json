@@ -100,6 +100,8 @@
     "client.render.MixinCamera_Portal",
     "client.render.MixinCommandEncoder",
     "client.render.MixinEntityRenderDispatcher_CrossPortal",
+    "client.render.MixinEntityRenderDispatcher_StraddleClip",
+    "client.render.MixinLevelRenderer_StraddleBlockEntityClip",
     "client.render.MixinEntityRenderState_CrossPortal",
     "client.render.MixinFrustum_FixDeadLoop",
     "client.render.MixinLevelExtractor_CrossPortal",

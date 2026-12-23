@@ -16,6 +16,14 @@ import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import dev.ryanhcode.sable.mixinterface.BlockEntityRenderStateExtension;
+import java.util.WeakHashMap;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
@@ -422,8 +430,101 @@ public final class IPStraddleRender {
                                               final double cameraX, final double cameraY, final double cameraZ,
                                               final com.mojang.blaze3d.vertex.PoseStack poseStack,
                                               final Object source) {
-        // 26.4.1 removed MultiBufferSource; entity submission goes through SubmitNodeCollector. Isolated here.
+        if (source instanceof final SubmitNodeCollector collector) {
+            if (dev.ryanhcode.sable.Sable.HELPER.getContaining(entity) instanceof final ClientSubLevel ship) {
+                final KeepPlane plane = planeFor(ship);
+                if (plane != null && shipEntityCut(entity, 1.0f) == BlockEntityCut.CLIP) {
+                    final Vec3 rel = plane.point().subtract(cameraX, cameraY, cameraZ);
+                    return IPStraddleRenderHooks.entityClippingSource(
+                        collector, new Vector3f((float) plane.normal().x, (float) plane.normal().y, (float) plane.normal().z),
+                        new Vector3f((float) rel.x, (float) rel.y, (float) rel.z));
+                }
+            }
+            return collector;
+        }
+        // Legacy Object-typed path kept for non-collector callers.
         return IPStraddleRenderHooks.entityClippingSource(source);
+    }
+
+    private static final WeakHashMap<EntityRenderState, net.minecraft.world.entity.Entity> STATE_ENTITIES = new WeakHashMap<>();
+
+    /** Remembers which entity an extracted render state belongs to, for buffered entity clipping at submit. */
+    public static void rememberExtractedEntity(final net.minecraft.world.entity.Entity entity, final EntityRenderState state) {
+        if (entity != null && state != null) {
+            STATE_ENTITIES.put(state, entity);
+        }
+    }
+
+    /** Converts a world-space keep plane into the view space of {@code camera}. */
+    @Nullable
+    private static Vector3f[] viewPlane(final KeepPlane plane, final CameraRenderState camera) {
+        if (plane == null || camera == null || camera.orientation == null || camera.pos == null) {
+            return null;
+        }
+        final Quaternionf inverse = new Quaternionf(camera.orientation).conjugate();
+        final Vector3f normal = inverse.transform(new Vector3f(
+            (float) plane.normal().x, (float) plane.normal().y, (float) plane.normal().z));
+        final Vector3f point = inverse.transform(new Vector3f(
+            (float) (plane.point().x - camera.pos.x), (float) (plane.point().y - camera.pos.y),
+            (float) (plane.point().z - camera.pos.z)));
+        return new Vector3f[]{normal, point};
+    }
+
+    /**
+     * Buffered entity clipping at submit time: wraps the collector of a Sable entity whose box crosses the cut of its
+     * straggling ship, so custom geometry is clipped at the cut on the CPU by {@link IPStraddleSubmitNodeCollector}.
+     */
+    public static SubmitNodeCollector clippingCollectorForEntity(final EntityRenderState state,
+                                                                 final CameraRenderState camera,
+                                                                 final SubmitNodeCollector source) {
+        if (source == null || IPStraddleClientSessions.isEmpty()) {
+            return source;
+        }
+        final net.minecraft.world.entity.Entity entity = STATE_ENTITIES.get(state);
+        if (entity == null || !(dev.ryanhcode.sable.Sable.HELPER.getContaining(entity) instanceof final ClientSubLevel ship)
+                || shipEntityCut(entity, 1.0f) != BlockEntityCut.CLIP) {
+            return source;
+        }
+        final Vector3f[] view = viewPlane(planeFor(ship), camera);
+        if (view == null) {
+            return source;
+        }
+        return IPStraddleRenderHooks.entityClippingSource(source, view[0], view[1]);
+    }
+
+    /**
+     * Buffered block-entity clipping at submit time: wraps the collector of a Sable block-entity state whose block centre
+     * is within the clip reach of its ship's cut, so custom geometry is clipped on the CPU.
+     */
+    public static SubmitNodeCollector clippingCollectorForBlockEntity(final BlockEntityRenderState state,
+                                                                      final CameraRenderState camera,
+                                                                      final SubmitNodeCollector source) {
+        if (source == null || IPStraddleClientSessions.isEmpty() || camera == null
+                || !(state instanceof final BlockEntityRenderStateExtension extension)) {
+            return source;
+        }
+        final BlockEntityRenderStateExtension.PlotTransform plot = extension.sable$getPlotTransform();
+        if (plot == null) {
+            return source;
+        }
+        final Vector3f offset = plot.orientation().transform(new Vector3f(0.5f, 0.5f, 0.5f));
+        final Vec3 centre = plot.globalOrigin().add(offset.x, offset.y, offset.z);
+        for (final IPStraddleClientSessions.Session session : IPStraddleClientSessions.renderSessions()) {
+            final KeepPlane sourcePlane = new KeepPlane(session.origin(), session.normal().scale(-1.0),
+                1.0 / session.map().scale());
+            final KeepPlane destPlane = new KeepPlane(session.destOrigin(), session.destNormal(), session.map().scale());
+            for (final KeepPlane plane : new KeepPlane[]{sourcePlane, destPlane}) {
+                final double distance = plane.distance(centre);
+                final double reach = BLOCK_ENTITY_CLIP_REACH * Math.max(plane.across(), 1.0 / Math.max(plane.across(), 1.0e-6));
+                if (distance > -reach && distance < reach) {
+                    final Vector3f[] view = viewPlane(plane, camera);
+                    if (view != null) {
+                        return IPStraddleRenderHooks.blockEntityClippingSource(source, view[0], view[1]);
+                    }
+                }
+            }
+        }
+        return source;
     }
 
     /** Block entities whose centre is this far [blocks] from a ship's cut are drawn whole or not at all. */
