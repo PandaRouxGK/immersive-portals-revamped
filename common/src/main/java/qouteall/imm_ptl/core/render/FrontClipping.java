@@ -140,6 +140,32 @@ public class FrontClipping {
         return null;
     }
     
+    /** Immersive Aeronautics: {@code plane} (kept side: where its normal points) relative to the current camera. */
+    public static double[] cameraRelativeEquation(Plane plane) {
+        return getClipEquationInner(plane.pos(), plane.normal(), 0);
+    }
+
+    /** Immersive Aeronautics: replaces IP's camera-relative clip plane until it is put back. */
+    public static double[] swapClipEquationBeforeModelView(double[] equation) {
+        double[] old = activeClipPlaneEquationBeforeModelView;
+        activeClipPlaneEquationBeforeModelView = equation;
+        return old;
+    }
+
+    /** Immersive Aeronautics: turns IP's clip off for a draw kept on the other side of the active plane. */
+    public static boolean suspendClipping() {
+        boolean wasEnabled = isClippingEnabled;
+        disableClipping();
+        return wasEnabled;
+    }
+
+    /** Immersive Aeronautics: see {@link #suspendClipping}. */
+    public static void resumeClipping(boolean wasEnabled) {
+        if (wasEnabled) {
+            enableClipping();
+        }
+    }
+
     public static double[] getActiveClipPlaneEquationBeforeModelView() {
         return activeClipPlaneEquationBeforeModelView;
     }

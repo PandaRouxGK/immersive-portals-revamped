@@ -174,6 +174,7 @@ public final class IPStraddleClientSessions {
             IPStraddleHandoffLatch.clear();
         });
         IPGlobal.POST_CLIENT_TICK_EVENT.register(IPStraddleHandoffLatch::tick);
+        IPGlobal.POST_CLIENT_TICK_EVENT.register(IPStraddleParticles::tick);
         // also per frame: the new copy can become drawable between ticks, and both should not show at once
         IPGlobal.PRE_GAME_RENDER_EVENT.register(IPStraddleHandoffLatch::tick);
     }

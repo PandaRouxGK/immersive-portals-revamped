@@ -1,6 +1,6 @@
 /*
  * Immersive Portals Revamped, 2026 (PolyForm Shield License 1.0.0). See NOTICE and LICENSE.
- * Fabric 26.4.1 port: seated-view detection for Create trains (ship seat views are not wired here).
+ * Fabric 26.4.1 port: seated-view detection for Create trains and Sable ships.
  */
 package qouteall.imm_ptl.core.compat;
 
@@ -8,6 +8,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import qouteall.imm_ptl.core.compat.create_integration.IPCreateRiderTrace;
 import qouteall.imm_ptl.core.compat.create_integration.IPCreateSeatedView;
+import qouteall.imm_ptl.core.compat.sable_straddle.client.IPStraddleSeatView;
 import qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck;
 import qouteall.imm_ptl.core.portal.Portal;
 
@@ -17,6 +18,7 @@ import qouteall.imm_ptl.core.portal.Portal;
  */
 public final class IPSeatedView {
     private static final boolean CREATE = EarlyPlatformCheck.isModLoaded("create");
+    private static final boolean SABLE = EarlyPlatformCheck.isModLoaded("sable");
 
     /**
      * @param portal the portal the view and the crosshair go through
@@ -30,6 +32,12 @@ public final class IPSeatedView {
 
     @Nullable
     public static View of(final float partialTick) {
+        if (SABLE) {
+            final IPStraddleSeatView.Crossing crossing = IPStraddleSeatView.crossing(partialTick);
+            if (crossing != null) {
+                return new View(crossing.portal(), crossing.origin());
+            }
+        }
         return CREATE ? IPCreateSeatedView.of(partialTick) : null;
     }
 

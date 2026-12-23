@@ -5,6 +5,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleEngine;
+import net.minecraft.client.particle.ParticleGroup;
+import net.minecraft.client.particle.ParticleRenderType;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.state.level.ParticlesRenderState;
 import org.spongepowered.asm.mixin.Mixin;
@@ -21,6 +23,9 @@ import qouteall.imm_ptl.core.render.context_management.RenderStates;
 public class MixinParticleEngine implements IEParticleManager {
     @Shadow
     protected ClientLevel level;
+
+    @Shadow
+    private java.util.Map<ParticleRenderType, ParticleGroup<?>> particles;
     
     // skip particle rendering for far portals
     @Inject(
@@ -42,5 +47,10 @@ public class MixinParticleEngine implements IEParticleManager {
     @Override
     public void ip_setWorld(ClientLevel world_) {
         level = world_;
+    }
+
+    @Override
+    public java.util.Map<ParticleRenderType, ParticleGroup<?>> ip_getParticleGroups() {
+        return particles;
     }
 }

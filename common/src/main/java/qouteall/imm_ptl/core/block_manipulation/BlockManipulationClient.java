@@ -19,6 +19,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.Nullable;
 import qouteall.imm_ptl.core.ClientWorldLoader;
+import qouteall.imm_ptl.core.compat.IPSeatedView;
 import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.imm_ptl.core.portal.PortalPlaceholderBlock;
 import qouteall.imm_ptl.core.portal.PortalUtils;
@@ -67,7 +68,22 @@ public class BlockManipulationClient {
         Vec3 cameraPos = client.gameRenderer.mainCamera().position();
         
         double reachDistance = client.player.blockInteractionRange();
-        
+
+        // Seated on a straddling ship or a crossing train with the head past its portal plane:
+        // the view goes through the portal (IPSeatedView), so target there from the eye mapped through it.
+        IPSeatedView.View seatedView = IPSeatedView.of(partialTick);
+        Portal seatedPortal = seatedView != null ? seatedView.portal() : null;
+        if (seatedPortal != null) {
+            Vec3 eyePos = client.player.getEyePosition(partialTick);
+            Vec3 viewVector = client.player.getViewVector(partialTick);
+            client.hitResult = createMissedHitResult(eyePos, eyePos.add(viewVector.scale(reachDistance)));
+            updateTargetedBlockThroughPortal(
+                eyePos, viewVector, client.player.level().dimension(),
+                0.0, reachDistance, seatedPortal
+            );
+            return;
+        }
+
         PortalUtils.raytracePortalFromEntityView(client.player, partialTick, reachDistance, true, portal1 -> portal1.isInteractableBy(client.player)).ifPresent(pair -> {
             Portal portal = pair.getFirst();
             Vec3 hitPos = pair.getSecond().hitPos();
