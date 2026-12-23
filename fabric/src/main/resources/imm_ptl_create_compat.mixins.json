@@ -8,7 +8,8 @@
   "plugin": "qouteall.imm_ptl.core.compat.IPOptionalModMixinPlugin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "MixinSchematicsClient_PortalView"
+    "MixinSchematicsClient_PortalView",
+    "MixinOutlinerRenderHandler_PortalView"
   ],
   "injectors": {
     "defaultRequire": 0
