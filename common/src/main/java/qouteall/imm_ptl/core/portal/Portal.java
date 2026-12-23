@@ -737,6 +737,9 @@ public class Portal extends Entity implements
         if (entity instanceof Portal) {
             return false;
         }
+        if (entity instanceof qouteall.imm_ptl.core.compat.IPPortalTeleportExempt) {
+            return false;
+        }
         if (entity instanceof Player) {
             if (specificPlayerId != null) {
                 if (!entity.getUUID().equals(specificPlayerId)) {

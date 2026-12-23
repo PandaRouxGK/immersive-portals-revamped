@@ -44,6 +44,15 @@
     "IPPhysicsStaffServerHandlerAccessor",
     "IPPipeConnectionAccessor",
     "IPRotationPropagatorInvoker",
-    "MixinTrackEdge_SameDimensionPortals"
+    "MixinTrackEdge_SameDimensionPortals",
+    "MixinCarriage_TrainSides",
+    "MixinTrain_TrainSides",
+    "MixinCarriageBogey_TrainSides",
+    "MixinCarriageDimensionalEntity_TrainSides",
+    "MixinCarriageSyncData_TrainSides",
+    "MixinCarriageContraptionEntity_TrainSides",
+    "MixinCarriageContraption_SeamlessCrossing",
+    "MixinCarriageContraptionEntity_SeamlessCrossing",
+    "MixinCarriageSyncData_JoinRunningCarriage"
   ]
 }
