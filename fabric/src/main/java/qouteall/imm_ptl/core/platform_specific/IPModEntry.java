@@ -18,6 +18,12 @@ import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.q_misc_util.Helper;
 
 public class IPModEntry implements ModInitializer {
+
+
+    @Override
+    public void onInitialize() {
+        registerFabricNetworking();
+
         // Catnip networking shim used by the Create integration: route Create's payloads over Fabric networking
         net.createmod.catnip.platform.CatnipServices.setNetwork(new net.createmod.catnip.platform.CatnipServices.Sender() {
             @Override
@@ -42,11 +48,6 @@ public class IPModEntry implements ModInitializer {
                 }
             }
         });
-
-
-    @Override
-    public void onInitialize() {
-        registerFabricNetworking();
 
         // Immersive Portals Revamped: keep the per-level portal index in step with loaded portals (IPPortalIndex)
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) ->
