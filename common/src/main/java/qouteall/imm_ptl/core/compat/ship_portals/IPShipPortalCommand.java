@@ -4,7 +4,7 @@
 package qouteall.imm_ptl.core.compat.ship_portals;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -77,9 +77,9 @@ public final class IPShipPortalCommand {
                         .then(Commands.literal("off").executes(context -> setMode(context, IPGlobal.ShipPortalMode.off)))
                         .then(Commands.literal("limited")
                                 .executes(context -> setMode(context, IPGlobal.ShipPortalMode.limited))
-                                .then(Commands.argument("range", IntegerArgumentType.integer(1, 1024))
+                                .then(Commands.argument("range", IntegerArgument.integer(1, 1024))
                                         .executes(context -> {
-                                            IPShipPortals.setRange(IntegerArgumentType.getInteger(context, "range"));
+                                            IPShipPortals.setRange(IntegerArgument.getInteger(context, "range"));
                                             return setMode(context, IPGlobal.ShipPortalMode.limited);
                                         })))
                         .then(Commands.literal("status").executes(IPShipPortalCommand::status))
@@ -109,7 +109,7 @@ public final class IPShipPortalCommand {
                                 .then(Commands.literal("disassemble")
                                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
                                                 .then(Commands.argument("goal", BlockPosArgument.blockPos())
-                                                        .then(Commands.argument("quarterTurns", IntegerArgumentType.integer(0, 3))
+                                                        .then(Commands.argument("quarterTurns", IntegerArgument.integer(0, 3))
                                                                 .executes(IPShipPortalCommand::disassemble))))))));
     }
 
@@ -245,7 +245,7 @@ public final class IPShipPortalCommand {
         final ServerLevel level = context.getSource().getLevel();
         final BlockPos world = BlockPosArgument.getBlockPos(context, "pos");
         final BlockPos goal = BlockPosArgument.getBlockPos(context, "goal");
-        final Rotation rotation = Rotation.values()[IntegerArgumentType.getInteger(context, "quarterTurns")];
+        final Rotation rotation = Rotation.values()[IntegerArgument.getInteger(context, "quarterTurns")];
         for (final SubLevel ship : Sable.HELPER.getAllIntersecting(level, new BoundingBox3d(world))) {
             final Vector3d local = ship.logicalPose().transformPositionInverse(
                     new Vector3d(world.getX() + 0.5, world.getY() + 0.5, world.getZ() + 0.5));
