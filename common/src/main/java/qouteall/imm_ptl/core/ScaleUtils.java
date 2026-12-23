@@ -173,6 +173,29 @@ public class ScaleUtils {
         }
     }
     
+    /** Revamped: scale by a factor, for an entity moved through a portal without IP's teleport. */
+    public static void doScalingForEntity(Entity entity, double factor) {
+        Vec3 eyePos = McHelper.getEyePos(entity);
+        Vec3 lastTickEyePos = McHelper.getLastTickEyePos(entity);
+        
+        double oldScale = ScaleUtils.getIPortalScaling(entity);
+        double newScale = oldScale * factor;
+        if (Math.abs(newScale - 1.0) < 0.0001) {
+            newScale = 1;
+        }
+        
+        if (!entity.level().isClientSide() && isScaleIllegal(newScale)) {
+            newScale = 1;
+            if (entity instanceof net.minecraft.world.entity.player.Player player) {
+                player.sendSystemMessage(Component.literal("Scale out of range"));
+            }
+        }
+        
+        ScaleUtils.setIPortalScaling(entity, newScale);
+        McHelper.setEyePos(entity, eyePos, lastTickEyePos);
+        McHelper.updateBoundingBox(entity);
+    }
+    
     private static double transformScale(Portal portal, double oldScale) {
         double result = (double) (oldScale * portal.getScaling());
         
