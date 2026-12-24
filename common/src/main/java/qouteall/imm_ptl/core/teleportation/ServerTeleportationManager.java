@@ -115,8 +115,10 @@ public class ServerTeleportationManager {
     }
     
     public void startTeleportingRegularEntity(Portal portal, Entity entity) {
-        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it)
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)) {
+        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it),
+        // except the crew of a ship crossing a portal mounted on that same ship
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)
+            && !isOnPortalCarrierShip(entity, portal)) {
             return;
         }
         if (entity instanceof ServerPlayer) {
@@ -296,6 +298,16 @@ public class ServerTeleportationManager {
     }
     
     /**
+     * True when {@code portal} is mounted on the Sable ship that {@code entity} stands or rides on: the ship does not
+     * carry its crew through its own mounted portal, so IP teleports them through it instead.
+     */
+    private static boolean isOnPortalCarrierShip(Entity entity, Portal portal) {
+        final UUID carrier = qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.ownSideCarrier(portal);
+        return carrier != null
+            && qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnShip(entity, carrier);
+    }
+
+    /**
      * @return null if valid. if invalid, it's the reason
      */
     private @Nullable String validatePlayerTeleportationAndGetReason(
@@ -312,8 +324,9 @@ public class ServerTeleportationManager {
         // of the ship. A player merely standing on a ship's hull crosses through the portal like anyone else: a
         // straddling ship leaves standing players to walk through on their own (IPShipRiderCarry.capture), and a
         // ship parked at a portal carries nobody; a one-step ship crossing still captures whoever is in its hull
-        // when it crosses.
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isRidingOnShip(player)) {
+        // when it crosses. A ship's crew still crosses a portal mounted on its own ship through IP.
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isRidingOnShip(player)
+            && !isOnPortalCarrierShip(player, portal)) {
             return "on a Sable ship (the ship carries its riders and deck through portals)";
         }
         boolean posFinite = Double.isFinite(posBefore.x) && Double.isFinite(posBefore.y) && Double.isFinite(posBefore.z);
