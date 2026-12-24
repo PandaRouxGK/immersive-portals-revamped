@@ -252,11 +252,15 @@ public abstract class MixinGameRenderer_Portal implements IEGameRendererPortal {
     @Override
     public void ip_renderLightmap(Lightmap destLightmap, net.minecraft.client.renderer.state.LightmapRenderState state) {
         IELightmapRenderStateExtractor access = (IELightmapRenderStateExtractor) lightmapRenderStateExtractor;
+        // The main extraction already ran for this frame before the portal views. Forcing needsUpdate back to true
+        // made every later frame extract the main lightmap (and Cubism's six face lightmaps) again at full frame rate,
+        // instead of only when the game tick marks the lightmap dirty. Keep the flag as it was before the destination
+        // extraction. -Dip.portalLightmapFix=false restores the old behaviour for A/B measurements.
+        boolean previousNeedsUpdate = access.ip_getNeedsUpdate();
         access.ip_setNeedsUpdate(true);
         lightmapRenderStateExtractor.extract(state, 1.0F);
         destLightmap.render(state);
-        // the extraction consumed the flag, the main view must still update its own lightmap this frame
-        access.ip_setNeedsUpdate(true);
+        access.ip_setNeedsUpdate(PortalViewRenderer.isLightmapFixEnabled() ? previousNeedsUpdate : true);
     }
     
     // sample the lightmap of the dimension that is being rendered into a portal view

@@ -8,4 +8,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface IELightmapRenderStateExtractor {
     @Accessor("needsUpdate")
     void ip_setNeedsUpdate(boolean needsUpdate);
+
+    @Accessor("needsUpdate")
+    boolean ip_getNeedsUpdate();
 }
