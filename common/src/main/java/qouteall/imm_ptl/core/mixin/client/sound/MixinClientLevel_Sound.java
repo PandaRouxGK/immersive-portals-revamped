@@ -53,7 +53,7 @@ public class MixinClientLevel_Sound {
         }
         
         ClientLevel this_ = (ClientLevel) (Object) this;
-        Vec3 soundPos = new Vec3(x, y, z);
+        Vec3 soundPos = qouteall.imm_ptl.core.compat.sable_integration.IPShipBlockInteraction.toWorld(this_, new Vec3(x, y, z));
         
         if (portal_tryHandleCrossPortalSound(
             this_, soundEvent, soundSource, soundPos, volume, pitch, distanceDelay, seed
@@ -77,7 +77,7 @@ public class MixinClientLevel_Sound {
         }
         
         ClientLevel this_ = (ClientLevel) (Object) this;
-        Vec3 soundPos = Vec3.atCenterOf(pos);
+        Vec3 soundPos = qouteall.imm_ptl.core.compat.sable_integration.IPShipBlockInteraction.toWorld(this_, Vec3.atCenterOf(pos));
         
         if (!portal_isPosNearPlayer(soundPos)) {
             BlockSoundSet blockSoundSet = state.getSounds(this_);

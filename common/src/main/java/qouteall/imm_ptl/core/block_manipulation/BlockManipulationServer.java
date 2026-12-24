@@ -29,6 +29,9 @@ import org.slf4j.Logger;
 import qouteall.imm_ptl.core.IPGlobal;
 import qouteall.imm_ptl.core.IPMcHelper;
 import qouteall.imm_ptl.core.ScaleUtils;
+import qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper;
+import qouteall.imm_ptl.core.compat.sable_integration.IPShipBlockInteraction;
+import qouteall.imm_ptl.core.compat.sable_straddle.IPStraddleInteraction;
 import qouteall.imm_ptl.core.miscellaneous.IPVanillaCopy;
 import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.imm_ptl.core.portal.Portal;
@@ -68,17 +71,30 @@ public class BlockManipulationServer {
             });
     
     private static boolean canPlayerReach(
-        ResourceKey<Level> dimension,
+        ServerLevel world,
         ServerPlayer player,
         BlockPos requestPos
     ) {
         if (!canDoCrossPortalInteractionEvent.invoker().test(player)) {
             return false;
         }
-        
+        // Immersive Aeronautics: a block on a Sable ship is in plot coordinates; it is where the ship is, and where
+        // the ship's far half is when it straddles a portal
+        for (IPStraddleInteraction.ReachPoint point : IPShipBlockInteraction.reachPoints(world, requestPos)) {
+            if (canPlayerReachPoint(point.dimension(), player, point.pos())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    
+    private static boolean canPlayerReachPoint(
+        ResourceKey<Level> dimension,
+        ServerPlayer player,
+        Vec3 pos
+    ) {
         double playerScale = ScaleUtils.computeBlockReachScale(player);
         
-        Vec3 pos = Vec3.atCenterOf(requestPos);
         Vec3 playerPos = player.position();
         double distanceSquare = 6 * 6 * 4 * 4 * playerScale * playerScale;
         if (player.level().dimension() == dimension) {
@@ -210,7 +226,7 @@ public class BlockManipulationServer {
         BlockPos blockPos = packet.getPos();
         ServerboundPlayerActionPacket.Action action = packet.getAction();
         
-        if (!canPlayerReach(world.dimension(), player, blockPos)) {
+        if (!canPlayerReach(world, player, blockPos)) {
             LOGGER.error("Reject cross-portal action {} {} {}", player, world, blockPos);
             return;
         }
@@ -253,11 +269,11 @@ public class BlockManipulationServer {
         Vec3 location = blockHitResult.getLocation();
         BlockPos blockPos = blockHitResult.getBlockPos();
 
-        if (!canPlayerReach(dimension, player, blockPos)) {
+                if (!canPlayerReach(world, player, blockPos)) {
             LOGGER.error("Reject cross-portal action {} {} {}", player, world, blockPos);
             return;
         }
-
+        
         Vec3 distance = location.subtract(Vec3.atCenterOf(blockPos));
         double limit = 1.0000001;
         if (!(Math.abs(distance.x()) < limit && Math.abs(distance.y()) < limit && Math.abs(distance.z()) < limit)) {
@@ -315,6 +331,14 @@ public class BlockManipulationServer {
     }
     
     public static boolean validateReach(Player player, Level targetWorld, BlockPos targetPos) {
+        // Immersive Aeronautics: a block entity on a Sable ship (in plot coordinates) is where the ship and its far
+        // halves are, whichever way the player looks
+        if (targetWorld instanceof ServerLevel serverWorld && player instanceof ServerPlayer serverPlayer
+            && IPSableCompatHelper.isPlotSpacePosition(targetPos.getX(), targetPos.getZ())
+        ) {
+            return canPlayerReach(serverWorld, serverPlayer, targetPos);
+        }
+        
         PortalUtils.PortalAwareRaytraceResult result = PortalUtils.portalAwareRayTrace(
             player.level(),
             player.getEyePosition(),

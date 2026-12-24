@@ -79,7 +79,8 @@ public abstract class MixinClipContext implements IERayTraceContext {
                         p -> McHelper.placeholder
                     ) != null;
                     
-                    if (intersectingWithPortal) {
+                    if (intersectingWithPortal
+                        || qouteall.imm_ptl.core.compat.sable_integration.IPShipBlockInteraction.isShipPortalBlock(world, blockPos)) {
                         cir.setReturnValue(Shapes.empty());
                     }
                 }

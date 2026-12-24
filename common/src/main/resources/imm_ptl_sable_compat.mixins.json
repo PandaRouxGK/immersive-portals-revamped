@@ -33,6 +33,7 @@
     "MixinLevel_StraddleShipRay",
     "MixinPlayer_StraddleSneakEdge",
     "MixinServerGamePacketListener_StraddleFloating",
+    "MixinServerPlayerGameMode_ShipBlockBreakResync",
     "IPLevelAcceleratorAccessor"
   ],
   "client": [
@@ -43,6 +44,7 @@
     "MixinSableStopTracking_HandoffLatch",
     "MixinLevelExtractor_StraddleBlockEntities",
     "MixinSableBlockEntityRenderer_StraddleCut",
+    "MixinSablePunch_CrossDimension",
     "MixinLocalPlayer_SeatProxyLook"
   ],
   "injectors": {
