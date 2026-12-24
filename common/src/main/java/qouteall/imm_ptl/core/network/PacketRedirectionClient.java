@@ -11,6 +11,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.thread.BlockableEventLoop;
 import net.minecraft.world.level.Level;
 import qouteall.imm_ptl.core.ClientWorldLoader;
+import qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync;
 import qouteall.imm_ptl.core.mixin.client.sync.MixinMinecraft_RedirectedPacket;
 import qouteall.q_misc_util.dimension.DimensionIntId;
 import qouteall.q_misc_util.my_util.LimitedLogger;
@@ -53,6 +54,13 @@ public class PacketRedirectionClient {
         if (minecraft.packetProcessor().isSameThread()) {
             ResourceKey<Level> dimension = DimensionIntId.getClientMap()
                 .fromIntegerId(dimensionIntId);
+            
+            // Sable reads context.level() from player.level(), not from the switched mc.level,
+            // so a Sable packet for a non-current client world must be applied by the Sable
+            // portal-side handler or it lands in the player's current world.
+            if (IPSablePortalSync.handleClientRedirected(dimensionIntId, packet)) {
+                return;
+            }
             
             ResourceKey<Level> oldTaskRedirection = clientTaskRedirection.get();
             clientTaskRedirection.set(dimension);
