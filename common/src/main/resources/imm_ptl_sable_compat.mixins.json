@@ -24,7 +24,16 @@
     "MixinSableServerContainer_FusedTick",
     "MixinSablePhysicsSystem_WakeImages",
     "MixinSablePhysicsTickets_StraddleImages",
-    "MixinSablePhysicsTickets_BlockTickingFix"
+    "MixinSablePhysicsTickets_BlockTickingFix",
+    "MixinSableEntityCollision_StraddleCut",
+    "MixinEntity_StraddleGround",
+    "MixinLivingEntity_StraddleGround",
+    "MixinSableCanFall_StraddleCut",
+    "MixinClipContext_StraddleCut",
+    "MixinLevel_StraddleShipRay",
+    "MixinPlayer_StraddleSneakEdge",
+    "MixinServerGamePacketListener_StraddleFloating",
+    "IPLevelAcceleratorAccessor"
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",
