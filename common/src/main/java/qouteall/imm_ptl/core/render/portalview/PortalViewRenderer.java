@@ -2065,6 +2065,41 @@ public class PortalViewRenderer {
         }
     }
 
+    // Fabric API prepares its LevelExtractionContext only for the main extractor (GameRendererMixin
+    // beforeExtract calls fabric_prepareLevelExtractionContext on minecraft.levelExtractor). Portal views
+    // extract with the destination dimension's secondary LevelExtractor, whose context would keep a null
+    // levelState; Fabric's AfterBlockOutlineExtraction listeners (for example TaCZ's display rack highlight)
+    // then threw a NullPointerException. Prepare the destination extractor's context the same way before
+    // extracting. Absent outside Fabric: the reflective lookup yields null and the call is skipped.
+    private static final java.lang.reflect.Method FABRIC_PREPARE_EXTRACTION_CONTEXT =
+        findFabricPrepareExtractionContext();
+
+    private static @org.jetbrains.annotations.Nullable java.lang.reflect.Method findFabricPrepareExtractionContext() {
+        try {
+            java.lang.reflect.Method method = LevelExtractor.class.getMethod(
+                "fabric_prepareLevelExtractionContext", DeltaTracker.class
+            );
+            method.setAccessible(true);
+            return method;
+        }
+        catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    private static void prepareFabricExtractionContext(LevelExtractor extractor, DeltaTracker deltaTracker) {
+        java.lang.reflect.Method method = FABRIC_PREPARE_EXTRACTION_CONTEXT;
+        if (method == null) {
+            return;
+        }
+        try {
+            method.invoke(extractor, deltaTracker);
+        }
+        catch (Throwable t) {
+            LOGGER.warn("Failed to prepare the Fabric level extraction context of a portal view", t);
+        }
+    }
+
     private static @org.jetbrains.annotations.Nullable TextureTarget renderLevelInto(
         GameRenderer gameRenderer, DeltaTracker deltaTracker, Camera camera, CameraRenderState mainCameraState,
         ClientLevel destWorld, @org.jetbrains.annotations.Nullable PortalTerrain terrain,
@@ -2266,6 +2301,7 @@ public class PortalViewRenderer {
                     .invalidateTerrainGraph(destRenderer);
             }
             long perfExtractStart = FPS_LOG ? System.nanoTime() : 0;
+            prepareFabricExtractionContext(destExtractor, deltaTracker);
             if (terrain == null) {
                 destExtractor.extract(deltaTracker, camera, partialTick);
             }
