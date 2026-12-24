@@ -15,7 +15,16 @@
     "IPSubLevelTrackingSystemAccessor",
     "MixinEntity_SeatProxyRider",
     "MixinEntitySubLevelRotationHelper_SeatProxy",
-    "MixinSableRapier3D_LoadLibrary"
+    "MixinSableRapier3D_LoadLibrary",
+    "MixinSableRapierPipeline_OwnBackend",
+    "MixinSableRapierBakery_LevelBound",
+    "IPSubLevelContainerAccessor",
+    "IPSubLevelPhysicsSystemAccessor",
+    "MixinSablePhysicsSystem_FusedStep",
+    "MixinSableServerContainer_FusedTick",
+    "MixinSablePhysicsSystem_WakeImages",
+    "MixinSablePhysicsTickets_StraddleImages",
+    "MixinSablePhysicsTickets_BlockTickingFix"
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",
