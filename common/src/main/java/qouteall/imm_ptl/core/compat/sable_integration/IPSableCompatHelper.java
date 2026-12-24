@@ -10,6 +10,7 @@ package qouteall.imm_ptl.core.compat.sable_integration;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ChunkMap;
@@ -87,6 +88,38 @@ public final class IPSableCompatHelper {
             net.minecraft.world.phys.Vec3 pos = entity.position();
             for (dev.ryanhcode.sable.sublevel.ServerSubLevel sub : container.getAllSubLevels()) {
                 if (sub.isRemoved()) {
+                    continue;
+                }
+                if (worldAabbExpanded(sub, 0.5).contains(pos)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code entity} stands or rides within the hull of the Sable ship {@code shipId}. Used to let a ship's
+     * crew cross a portal mounted on their own ship, which the ship itself does not carry them through.
+     */
+    public static boolean isOnShip(Entity entity, UUID shipId) {
+        if (entity.level().isClientSide()) {
+            return false;
+        }
+        if (!qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck.isModLoaded("sable")) {
+            return false;
+        }
+        try {
+            net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) entity.level();
+            dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+            if (container == null) {
+                return false;
+            }
+            net.minecraft.world.phys.Vec3 pos = entity.position();
+            for (dev.ryanhcode.sable.sublevel.ServerSubLevel sub : container.getAllSubLevels()) {
+                if (sub.isRemoved() || !sub.getUniqueId().equals(shipId)) {
                     continue;
                 }
                 if (worldAabbExpanded(sub, 0.5).contains(pos)) {

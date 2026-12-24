@@ -115,8 +115,10 @@ public class ServerTeleportationManager {
     }
     
     public void startTeleportingRegularEntity(Portal portal, Entity entity) {
-        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it)
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)) {
+        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it),
+        // except the crew of a ship crossing a portal mounted on that same ship
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)
+            && !isOnPortalCarrierShip(entity, portal)) {
             return;
         }
         if (entity instanceof ServerPlayer) {
@@ -296,6 +298,16 @@ public class ServerTeleportationManager {
     }
     
     /**
+     * True when {@code portal} is mounted on the Sable ship that {@code entity} stands or rides on: the ship does not
+     * carry its crew through its own mounted portal, so IP teleports them through it instead.
+     */
+    private static boolean isOnPortalCarrierShip(Entity entity, Portal portal) {
+        final UUID carrier = qouteall.imm_ptl.core.compat.ship_portals.IPShipPortals.ownSideCarrier(portal);
+        return carrier != null
+            && qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnShip(entity, carrier);
+    }
+
+    /**
      * @return null if valid. if invalid, it's the reason
      */
     private @Nullable String validatePlayerTeleportationAndGetReason(
@@ -307,7 +319,8 @@ public class ServerTeleportationManager {
         // Mounted players are validated like everyone else. Upstream skipped every check for a player
         // with a vehicle, which let a client teleport through any portal from anywhere
         // (fix from the 26.3 port by CaseBacon, rules in TeleportRequestCheck).
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(player)) {
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(player)
+            && !isOnPortalCarrierShip(player, portal)) {
             return "on a Sable ship (the ship carries its riders and deck through portals)";
         }
         boolean posFinite = Double.isFinite(posBefore.x) && Double.isFinite(posBefore.y) && Double.isFinite(posBefore.z);
