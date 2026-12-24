@@ -82,4 +82,4 @@ Test ship `57aad84e-b73e-4c7e-a9c0-6a9e42557daf` crossed overworld -> nether thr
 
 ## Open test-harness item
 
-- **W/S key injection is still open:** synthetic `xdotool` and Mutter RemoteDesktop key events do not reach the 26.4.1 client. The train test used `iptrain drive` (with `iptrain controls` toggled off so the client's empty input does not overwrite speed). Fix or replace the harness before claiming a real keyboard-control regression test.
+- **W/S key injection is fixed in mcpfabric** (`control.key` / `press_key`, branch `fix/key-injection-2641`): OS events never reach the SDL window since 26.3, so the key is injected through `KeyboardHandler.keyPress` and the SDL keyboard state. Real W drove the train from the overworld through the portal and the controls session followed to entity 639 in the nether; real S drove it back (entity 952). The earlier `iptrain drive` run bypassed the client input path, so this is the first real keyboard-control check of the port.
