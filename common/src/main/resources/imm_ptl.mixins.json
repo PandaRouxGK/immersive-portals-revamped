@@ -29,6 +29,7 @@
     "common.collision.MixinAbstractArrow",
     "common.collision.MixinEntity",
     "common.collision.MixinPlayer_Collision",
+    "common.collision.MixinProjectileUtil",
     "common.collision.MixinThrowableProjectile",
     "common.container_gui.MixinAbstractContainerMenu",
     "common.container_gui.MixinContainer",

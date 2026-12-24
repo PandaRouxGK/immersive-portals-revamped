@@ -38,6 +38,7 @@ import qouteall.imm_ptl.core.mc_utils.ServerTaskList;
 import qouteall.imm_ptl.core.platform_specific.IPConfig;
 import qouteall.imm_ptl.core.platform_specific.O_O;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.portal.PortalUtils;
 import qouteall.imm_ptl.core.portal.global_portals.GlobalPortalStorage;
 import qouteall.q_misc_util.MiscHelper;
 import qouteall.q_misc_util.my_util.LimitedLogger;
@@ -115,43 +116,117 @@ public class ServerTeleportationManager {
     }
     
     public void startTeleportingRegularEntity(Portal portal, Entity entity) {
-        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it),
-        // except the crew of a ship crossing a portal mounted on that same ship
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)
-            && !isOnPortalCarrierShip(entity, portal)) {
-            return;
-        }
-        if (entity instanceof ServerPlayer) {
-            return;
-        }
-        if (entity instanceof Portal) {
-            return;
-        }
-        if (entity.getVehicle() != null || doesEntityClusterContainPlayer(entity)) {
-            return;
-        }
-        if (entity.isRemoved()) {
-            return;
-        }
-        if (!entity.canTeleport(entity.level(), portal.getDestinationWorld())) {
-            return;
-        }
-        if (isJustTeleported(entity, 1)) {
-            return;
-        }
-        //a new born entity may have last tick pos 0 0 0
-        if (entity.xo == 0 && entity.yo == 0 && entity.zo == 0) {
-            LOGGER.warn("Trying to teleport a fresh new entity {}", entity);
-            return;
-        }
-        
-        double motion = McHelper.lastTickPosOf(entity).distanceToSqr(entity.position());
-        if (motion > 20) {
+        if (!canStartTeleportingRegularEntity(portal, entity)) {
             return;
         }
         ServerTaskList.of(portal.level().getServer()).addTask(() -> {
             try {
                 teleportRegularEntity(entity, portal);
+            }
+            catch (Throwable e) {
+                LOGGER.error("", e);
+            }
+            return true;
+        });
+    }
+    
+    private boolean canStartTeleportingRegularEntity(Portal portal, Entity entity) {
+        // entities riding or standing on a Sable ship cross with the ship (captured and replayed by it),
+        // except the crew of a ship crossing a portal mounted on that same ship
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(entity)
+            && !isOnPortalCarrierShip(entity, portal)) {
+            return false;
+        }
+        if (entity instanceof ServerPlayer) {
+            return false;
+        }
+        if (entity instanceof Portal) {
+            return false;
+        }
+        if (entity.getVehicle() != null || doesEntityClusterContainPlayer(entity)) {
+            return false;
+        }
+        if (entity.isRemoved()) {
+            return false;
+        }
+        if (!entity.canTeleport(entity.level(), portal.getDestinationWorld())) {
+            return false;
+        }
+        if (isJustTeleported(entity, 1)) {
+            return false;
+        }
+        //a new born entity may have last tick pos 0 0 0
+        if (entity.xo == 0 && entity.yo == 0 && entity.zo == 0) {
+            LOGGER.warn("Trying to teleport a fresh new entity {}", entity);
+            return false;
+        }
+        
+        // up to 60 blocks a tick, the same limit as the portal-aware collision of a move
+        double motion = McHelper.lastTickPosOf(entity).distanceToSqr(entity.position());
+        return motion <= 60 * 60;
+    }
+    
+    /**
+     * Immersive Portals Revamped: a move that meets a portal (IPMovePortals) also asks for the teleport at the end of
+     * the tick. The per-portal scan around the portal box misses a fast entity that jumped from before the portal to
+     * more than the scan margin past it in one tick (over 4.47 blocks a tick were refused by the old speed guard).
+     */
+    public static void onEntityMovePortals(Entity entity, List<Portal> portals) {
+        if (entity.level().isClientSide() || portals.isEmpty()) {
+            return;
+        }
+        if (entity instanceof ServerPlayer || entity instanceof Portal) {
+            return;
+        }
+        MinecraftServer server = entity.level().getServer();
+        if (server == null) {
+            return;
+        }
+        ServerTeleportationManager manager = of(server);
+        for (Portal portal : portals) {
+            if (portal.level() == entity.level() && portal.canTeleportEntity(entity)) {
+                manager.queueTeleportFromMove(portal, entity);
+            }
+        }
+    }
+    
+    /**
+     * Immersive Portals Revamped: arrows, throwables and fireballs move by setting their position directly and do not
+     * call {@code Entity.move} (so they never meet a portal in collision and the portal's scan around its box misses
+     * one that jumps far past it in a tick). They ask for the teleport from the block hit test along their move.
+     */
+    public static void onProjectileMove(Entity entity, Level level, Vec3 from, Vec3 to) {
+        if (level.isClientSide() || entity.isRemoved() || to.distanceToSqr(from) < 1.0e-8) {
+            return;
+        }
+        if (entity instanceof ServerPlayer || entity instanceof Portal) {
+            return;
+        }
+        MinecraftServer server = level.getServer();
+        if (server == null) {
+            return;
+        }
+        PortalUtils.raytracePortals(
+            level, from, to, true,
+            portal -> portal.level() == level
+                && portal.canCollideWithEntity(entity) && portal.canTeleportEntity(entity)
+        ).ifPresent(hit -> of(server).queueTeleportFromMove(hit.getFirst(), entity));
+    }
+    
+    private void queueTeleportFromMove(Portal portal, Entity entity) {
+        if (!canStartTeleportingRegularEntity(portal, entity)) {
+            return;
+        }
+        ServerTaskList.of(portal.level().getServer()).addTask(() -> {
+            try {
+                if (entity.level() == portal.level() && !entity.isRemoved()) {
+                    // after the tick the entity has made the move that met the portal
+                    Vec3 lastEye = McHelper.getLastTickEyePos(entity);
+                    Vec3 thisEye = McHelper.getEyePos(entity);
+                    if (portal.isMovedThroughPortal(lastEye, thisEye)) {
+                        teleportRegularEntity(entity, portal);
+                    }
+                }
             }
             catch (Throwable e) {
                 LOGGER.error("", e);
@@ -565,7 +640,8 @@ public class ServerTeleportationManager {
             return;
         }
         
-        if (portal.getDistanceToNearestPointInPortal(entity.getEyePosition()) > 5) {
+        Vec3 newEyePos = getRegularEntityTeleportedEyePos(entity, portal);
+        if (newEyePos == null) {
             LOGGER.error("Entity is too far to teleport {} {}", entity, portal);
             return;
         }
@@ -585,8 +661,6 @@ public class ServerTeleportationManager {
         Vec3 oldPos = entity.position();
         
         List<Entity> passengerList = entity.getPassengers();
-        
-        Vec3 newEyePos = getRegularEntityTeleportedEyePos(entity, portal);
         
         TeleportationUtil.transformEntityVelocity(
             portal, entity, TeleportationUtil.PortalPointVelocity.ZERO, oldPos
@@ -659,7 +733,10 @@ public class ServerTeleportationManager {
         }
     }
     
-    private static Vec3 getRegularEntityTeleportedEyePos(Entity entity, Portal portal) {
+    /**
+     * @return the eye position on the other side, or null when the entity is too far from the portal
+     */
+    private static @Nullable Vec3 getRegularEntityTeleportedEyePos(Entity entity, Portal portal) {
         // the teleportation is delayed by 1 tick
         // the entity may be behind the portal or in front of the portal at this time
         
@@ -667,20 +744,34 @@ public class ServerTeleportationManager {
         Vec3 eyePosLastTick = McHelper.getLastTickEyePos(entity);
         
         Vec3 deltaMovement = eyePosThisTick.subtract(eyePosLastTick);
-        Vec3 deltaMovementDirection = deltaMovement.normalize();
+        Vec3 deltaMovementDirection = deltaMovement.lengthSqr() > 1.0e-12 ? deltaMovement.normalize() : Vec3.ZERO;
         
-        Vec3 collidingPoint = portal.rayTrace(
-            eyePosThisTick.subtract(deltaMovementDirection.scale(5)),
-            eyePosThisTick.add(deltaMovementDirection)
-        );
+        Vec3 collidingPoint = null;
+        if (deltaMovementDirection.lengthSqr() > 0) {
+            // the whole move of the tick: a fast entity can cross the portal and move far past it in one tick
+            collidingPoint = portal.rayTrace(
+                eyePosLastTick,
+                eyePosThisTick.add(deltaMovementDirection.scale(0.05))
+            );
+        }
+        
+        if (collidingPoint == null) {
+            collidingPoint = portal.rayTrace(
+                eyePosThisTick.subtract(deltaMovementDirection.scale(5)),
+                eyePosThisTick.add(deltaMovementDirection)
+            );
+        }
+        
+        if (collidingPoint == null && portal.getDistanceToNearestPointInPortal(eyePosThisTick) > 5) {
+            return null;
+        }
         
         if (collidingPoint == null) {
             collidingPoint = eyePosLastTick;
         }
         
-        Vec3 result = portal.transformPoint(collidingPoint)
+        return portal.transformPoint(collidingPoint)
             .add(deltaMovementDirection.scale(0.05));
-        return result;
     }
     
     /**

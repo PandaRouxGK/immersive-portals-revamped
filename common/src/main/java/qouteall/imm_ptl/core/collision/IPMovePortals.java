@@ -6,8 +6,14 @@ package qouteall.imm_ptl.core.collision;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import qouteall.imm_ptl.core.portal.PortalUtils;
+import qouteall.q_misc_util.my_util.RayTraceResult;
+import com.mojang.datafixers.util.Pair;
+import java.util.Optional;
 import qouteall.imm_ptl.core.ducks.IEEntity;
 import qouteall.imm_ptl.core.portal.Portal;
 
@@ -186,5 +192,35 @@ public final class IPMovePortals {
     private static boolean goesDeeper(final Entity entity, final Portal portal, final AABB swept, final Vec3 move) {
         return move.dot(portal.getNormal()) < 0 && portal.canCollideWithEntity(entity)
             && portal.getPortalShape().isBoxInPortalProjection(portal.getThisSideState(), swept);
+    }
+    
+    /**
+     * Immersive Portals Revamped: a projectile's own block hit test (arrow tick, ProjectileUtil) is not portal-aware.
+     * In the tick it crosses the portal the projectile is still in the source world (the teleport runs at the end of
+     * the tick), so blocks just behind the portal would stop it before it crosses. When the ray goes into a portal
+     * before reaching the block, the block is on the far side of that portal: treat the hit as a miss.
+     */
+    public static HitResult filterProjectileHit(
+        final Entity entity, final Level level, final Vec3 from, final Vec3 to, final HitResult hitResult
+    ) {
+        if (!(hitResult instanceof BlockHitResult blockHit) || blockHit.getType() != HitResult.Type.BLOCK) {
+            return hitResult;
+        }
+        if (entity == null || level == null || to.distanceToSqr(from) < 1.0e-8) {
+            return hitResult;
+        }
+        final Optional<Pair<Portal, RayTraceResult>> portalHit = PortalUtils.raytracePortals(
+            level, from, to, true,
+            portal -> portal.canCollideWithEntity(entity) && portal.canTeleportEntity(entity)
+        );
+        if (portalHit.isEmpty()) {
+            return hitResult;
+        }
+        final double portalDist = portalHit.get().getSecond().hitPos().distanceTo(from);
+        final double blockDist = blockHit.getLocation().distanceTo(from);
+        if (portalDist < blockDist - 0.001) {
+            return BlockHitResult.miss(to, blockHit.getDirection(), blockHit.getBlockPos());
+        }
+        return hitResult;
     }
 }

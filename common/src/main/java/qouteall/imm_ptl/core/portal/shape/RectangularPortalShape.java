@@ -84,7 +84,10 @@ public final class RectangularPortalShape implements PortalShape {
         double width = portalState.width();
         double height = portalState.height();
         
-        if (localFrom.z() > 0 && localTo.z() < 0) {
+        // Immersive Portals Revamped: also detect a move that starts exactly on the portal plane, else a player or
+        // entity whose tick lands on the plane (e.g. 8 blocks a tick at 160 m/s towards a portal 8 blocks away) only
+        // crosses on the next frame, from local z == 0, and was not teleported
+        if (localFrom.z() >= 0 && localTo.z() < 0) {
             double deltaZ = localTo.z() - localFrom.z();
             
             // localFrom + (localTo - localFrom) * t = 0
