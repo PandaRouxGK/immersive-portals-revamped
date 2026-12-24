@@ -22,7 +22,7 @@ mod rope;
 mod scene;
 mod voxel_collider;
 
-use jni::objects::{JClass, JDoubleArray, JIntArray};
+use jni::objects::{JClass, JDoubleArray, JIntArray, JLongArray};
 use jni::sys::{jboolean, jdouble, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use rapier3d::glamx::{DVec3, Quat};
@@ -634,6 +634,42 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_stepChartOnly<'local>
     throw_on_panic(&mut env, result);
 }
 
+/// The world step and the per-chart upkeep of its own chart (shared by `Rapier3D_step` and the batched
+/// fused-substep entry below).
+fn step_world(scene: &PhysicsScene) {
+    rope::tick(scene);
+    joints::tick(scene);
+
+    scene.manifold_info_map.clear();
+
+    // Atlas: the world steps with the first chart's gravity; bodies of a chart with
+    // another gravity carry it as their override (set when they are created).
+    let gravity = scene.world.world_gravity;
+    // Moving portals: images and clip regions at portals mounted on bodies follow their carriers.
+    let mut sable = scene.sable_data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut sim = scene.sim_data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sim = &mut *sim;
+    let params = get_physics_state();
+    let params = &params.integration_parameters;
+    moving_portals::refresh(&mut sable, sim, params.dt);
+    drop(sable);
+
+    sim.pipeline.step(
+        gravity,
+        params,
+        &mut sim.island_manager,
+        &mut sim.broad_phase,
+        &mut sim.narrow_phase,
+        &mut sim.rigid_body_set,
+        &mut sim.collider_set,
+        &mut sim.impulse_joint_set,
+        &mut sim.multibody_joint_set,
+        &mut sim.ccd_solver,
+        &sim.physics_hooks,
+        &sim.event_handler,
+    );
+}
+
 /// Steps physics
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_ryanhcode_sable_physics_impl_rapier_Rapier3D_step<'local>(
@@ -646,37 +682,44 @@ pub extern "system" fn Java_dev_ryanhcode_sable_physics_impl_rapier_Rapier3D_ste
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with_handle(handle, |scene| {
-            rope::tick(scene);
-            joints::tick(scene);
+            step_world(scene);
+        });
+    }));
 
-            scene.manifold_info_map.clear();
+    throw_on_panic(&mut env, result);
+}
 
-            // Atlas: the world steps with the first chart's gravity; bodies of a chart with
-            // another gravity carry it as their override (set when they are created).
-            let gravity = scene.world.world_gravity;
-            // Moving portals: images and clip regions at portals mounted on bodies follow their carriers.
-            let mut sable = scene.sable_data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut sim = scene.sim_data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let sim = &mut *sim;
-            let params = get_physics_state();
-            let params = &params.integration_parameters;
-            moving_portals::refresh(&mut sable, sim, params.dt);
-            drop(sable);
+/// Batched fused substep: the per-chart rope/joint upkeep of `count` views (the levels that do
+/// not own the world step), then the world step on `world_handle`, in one JNI call. Same order
+/// and effect as `stepChartOnly` for each followed by `Rapier3D_step` on the last; saves the
+/// per-level JNI round trips of the fused loop.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_stepChartsAndWorld<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    chart_handles: JLongArray<'local>,
+    count: jint,
+    world_handle: jlong,
+    time_step: jdouble,
+) {
+    get_physics_state_mut().integration_parameters.dt = time_step as Real;
 
-            sim.pipeline.step(
-                gravity,
-                params,
-                &mut sim.island_manager,
-                &mut sim.broad_phase,
-                &mut sim.narrow_phase,
-                &mut sim.rigid_body_set,
-                &mut sim.collider_set,
-                &mut sim.impulse_joint_set,
-                &mut sim.multibody_joint_set,
-                &mut sim.ccd_solver,
-                &sim.physics_hooks,
-                &sim.event_handler,
-            );
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let count = count.max(0) as usize;
+        let mut handles = vec![0i64; count];
+        if count > 0 {
+            if env.get_long_array_region(&chart_handles, 0, &mut handles).is_err() {
+                return;
+            }
+        }
+        for handle in handles {
+            with_handle(handle, |scene| {
+                rope::tick(scene);
+                joints::tick(scene);
+            });
+        }
+        with_handle(world_handle, |scene| {
+            step_world(scene);
         });
     }));
 
@@ -874,6 +917,7 @@ pub extern "system" fn Java_dev_ryanhcode_sable_physics_impl_rapier_Rapier3D_rem
 
         let body_id = id as LevelColliderID;
         if let Some(info) = sable_data.level_colliders.remove(&body_id) {
+            crate::ipl_ext::forget_collider_clip_sets(&info);
             if let Some(ids) = sable_data.bodies_by_chart.get_mut(&info.chart) {
                 ids.remove(&body_id);
             }

@@ -68,6 +68,14 @@ public class MixinSableRapierPipeline_OwnBackend {
         require = 1
     )
     private void ip_stepWorldOnce(long sceneHandle, double timeStep, Operation<Void> original) {
+        if (IPPhysicsBackend.isOwnBackendActive() && IPFusedPhysicsStep.isBatchingStep()) {
+            if (!IPFusedPhysicsStep.stepWorld) {
+                IPFusedPhysicsStep.recordChartOnly(sceneHandle);
+            } else {
+                IPFusedPhysicsStep.stepBatched(sceneHandle, timeStep);
+            }
+            return;
+        }
         if (!IPFusedPhysicsStep.stepWorld && IPPhysicsBackend.isOwnBackendActive()) {
             RapierExt.stepChartOnly(sceneHandle);
         } else {

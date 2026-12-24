@@ -71,6 +71,30 @@ public final class IPFusedPhysicsStep {
 
     private static final List<Entry> COLLECTED = new ArrayList<>();
 
+    /** The non-world charts' scene handles collected for one fused substep, and whether batching is armed. */
+    private static boolean batchingStep;
+    private static long[] chartOnlyHandles = new long[0];
+    private static int chartOnlyCount;
+
+    /** @return whether the fused loop batches all levels' substep into one native call right now */
+    public static boolean isBatchingStep() {
+        return batchingStep;
+    }
+
+    /** Records a chart whose {@code physicsTick} would only do its per-chart upkeep; stepped with the world. */
+    public static void recordChartOnly(final long sceneHandle) {
+        if (chartOnlyCount == chartOnlyHandles.length) {
+            chartOnlyHandles = java.util.Arrays.copyOf(chartOnlyHandles, Math.max(4, chartOnlyHandles.length * 2));
+        }
+        chartOnlyHandles[chartOnlyCount++] = sceneHandle;
+    }
+
+    /** Steps the collected chart-only views and then the world, in one JNI call. */
+    public static void stepBatched(final long worldSceneHandle, final double timeStep) {
+        ipaeronautics.rapier.RapierExt.stepChartsAndWorld(chartOnlyHandles, chartOnlyCount, worldSceneHandle, timeStep);
+        chartOnlyCount = 0;
+    }
+
     /**
      * A ship added to a level during an earlier level's part of the fused substeps (Cosmonautics builds a ship in deep
      * space from the Overworld's physics event). In Sable's own order that level's physics tick came after, and its
@@ -96,7 +120,6 @@ public final class IPFusedPhysicsStep {
     private static int lastTick = -1;
     private static boolean loggedPaused;
     private static boolean loggedSubsteps;
-
     private IPFusedPhysicsStep() {
     }
 
@@ -286,40 +309,50 @@ public final class IPFusedPhysicsStep {
             });
         }
 
-        for (int substep = 0; substep < substeps; substep++) {
-            for (final Entry entry : entries) {
-                // As in Sable: currentSubstep is set before the phases (getPartialPhysicsTick reads it).
-                ((IPSubLevelPhysicsSystemAccessor) entry.system()).ip_setCurrentSubstep(substep);
-                guarded(entry, () -> preSubstep(entry, timeStep, hooks));
-            }
-
-            SubLevelPhysicsSystem.IN_PHYSICS_STEP = true;
-            try {
-                for (int i = 0; i < entries.size(); i++) {
-                    final Entry entry = entries.get(i);
-                    final boolean last = i == armedIndex;
-                    guarded(entry, () -> {
-                        stepWorld = last;
-                        try {
-                            if (hooks) {
-                                IPSablePhysicsLoopHooks.before(Point.STEP, entry.system(), entry.container(), null, timeStep, null);
-                            }
-                            entry.system().getPipeline().physicsTick(timeStep);
-                            if (hooks) {
-                                IPSablePhysicsLoopHooks.after(Point.STEP, entry.system(), entry.container(), null, timeStep, null);
-                            }
-                        } finally {
-                            stepWorld = true;
-                        }
-                    });
+        // All levels' per-chart upkeep and the one world step go to the natives in a single JNI call per
+        // substep (RapierExt.stepChartsAndWorld), collected while the pipelines' physicsTick runs.
+        batchingStep = armedIndex >= 0;
+        try {
+            for (int substep = 0; substep < substeps; substep++) {
+                for (final Entry entry : entries) {
+                    // As in Sable: currentSubstep is set before the phases (getPartialPhysicsTick reads it).
+                    ((IPSubLevelPhysicsSystemAccessor) entry.system()).ip_setCurrentSubstep(substep);
+                    guarded(entry, () -> preSubstep(entry, timeStep, hooks));
                 }
-            } finally {
-                SubLevelPhysicsSystem.IN_PHYSICS_STEP = false;
-            }
 
-            for (final Entry entry : entries) {
-                guarded(entry, () -> postSubstep(entry, timeStep, hooks));
+                chartOnlyCount = 0;
+                SubLevelPhysicsSystem.IN_PHYSICS_STEP = true;
+                try {
+                    for (int i = 0; i < entries.size(); i++) {
+                        final Entry entry = entries.get(i);
+                        final boolean last = i == armedIndex;
+                        guarded(entry, () -> {
+                            stepWorld = last;
+                            try {
+                                if (hooks) {
+                                    IPSablePhysicsLoopHooks.before(Point.STEP, entry.system(), entry.container(), null, timeStep, null);
+                                }
+                                entry.system().getPipeline().physicsTick(timeStep);
+                                if (hooks) {
+                                    IPSablePhysicsLoopHooks.after(Point.STEP, entry.system(), entry.container(), null, timeStep, null);
+                                }
+                            } finally {
+                                stepWorld = true;
+                            }
+                        });
+                    }
+                } finally {
+                    SubLevelPhysicsSystem.IN_PHYSICS_STEP = false;
+                    chartOnlyCount = 0;
+                }
+
+                for (final Entry entry : entries) {
+                    guarded(entry, () -> postSubstep(entry, timeStep, hooks));
+                }
             }
+        } finally {
+            batchingStep = false;
+            chartOnlyCount = 0;
         }
 
         for (final Entry entry : entries) {

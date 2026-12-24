@@ -56,6 +56,13 @@ public final class RapierExt {
     public static native void stepChartOnly(long sceneHandle);
 
     /**
+     * Batched fused substep: the per-chart upkeep ({@code stepChartOnly}) of {@code chartHandles[0..count)}
+     * and then the world step on {@code worldSceneHandle} (the same as {@code Rapier3D.step} there) in one
+     * native call, replacing one JNI round trip per level per substep.
+     */
+    public static native void stepChartsAndWorld(long[] chartHandles, int count, long worldSceneHandle, double timeStep);
+
+    /**
      * Sets (or clears, with an empty array) the clip regions of a body's own collider.
      */
     public static native void setClipRegions(long sceneHandle, int bodyId, double[] regions);

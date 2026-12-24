@@ -246,6 +246,7 @@ pub extern "system" fn Java_dev_ryanhcode_sable_physics_impl_rapier_Rapier3D_rem
 
         let info = sable_data.level_colliders.remove(&(id as LevelColliderID));
         let info = info.unwrap();
+        crate::ipl_ext::forget_collider_clip_sets(&info);
 
         sim_data.collider_set.remove(
             info.collider,
