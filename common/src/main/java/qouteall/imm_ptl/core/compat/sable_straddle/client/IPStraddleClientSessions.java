@@ -234,7 +234,8 @@ public final class IPStraddleClientSessions {
             return List.of();
         }
         final List<qouteall.imm_ptl.core.compat.sable_straddle.IPStraddleCut.Projection> result = new ArrayList<>(1);
-        for (final Session session : renderSessionsInto(level.dimension())) {
+        final List<Session> into = renderSessionsInto(level.dimension());
+        for (final Session session : into) {
             if (session.shipDim().equals(level.dimension())) {
                 continue;
             }
