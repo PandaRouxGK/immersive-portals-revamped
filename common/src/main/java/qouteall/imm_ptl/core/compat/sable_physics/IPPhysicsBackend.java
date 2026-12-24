@@ -45,7 +45,7 @@ public final class IPPhysicsBackend {
      */
     public static final String SESSION_ONLY_PROPERTY = "ip_aeronautics.straddle.sessionOnly";
 
-    private static final String LIB_NAME = "ipa_rapier";
+    private static final String LIB_NAME = IPPhysicsNative.LIB_NAME;
 
     private static volatile boolean decided;
     private static volatile boolean ownBackendActive;
@@ -197,27 +197,7 @@ public final class IPPhysicsBackend {
     /** @return the library's file name for this platform, or null when we build none for it */
     @Nullable
     private static String nativeName() {
-        final String osArch = System.getProperty("os.arch");
-        final String arch;
-        if (osArch.equals("arm") || osArch.startsWith("aarch64")) {
-            arch = "aarch64";
-        } else if (osArch.equals("amd64") || osArch.equals("x86_64")) {
-            arch = "x86_64";
-        } else {
-            return null;
-        }
-
-        final String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
-        if (osName.contains("win")) {
-            return LIB_NAME + "_" + arch + "_windows.dll";
-        }
-        if (osName.contains("mac") || osName.contains("darwin")) {
-            return LIB_NAME + "_" + arch + "_macos.dylib";
-        }
-        if (osName.contains("linux")) {
-            return LIB_NAME + "_" + arch + "_linux.so";
-        }
-        return null;
+        return IPPhysicsNative.fileNameFor(System.getProperty("os.name", ""), System.getProperty("os.arch"));
     }
 
     /**
