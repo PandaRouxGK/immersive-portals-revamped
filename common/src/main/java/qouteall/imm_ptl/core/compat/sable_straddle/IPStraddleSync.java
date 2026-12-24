@@ -53,6 +53,10 @@ final class IPStraddleSync {
     }
 
     static void tick(final MinecraftServer server) {
+        if (IPStraddleSessions.isEmpty() && HANDED_OFF.isEmpty() && KNOWN.isEmpty()
+                && IPStraddleCompanions.current().isEmpty()) {
+            return; // nobody is told about anything: skip the per-tick maps and sets
+        }
         final Map<IPStraddleSessions.Key, IPStraddleSessions.Session> current = new HashMap<>();
         IPStraddleSessions.forEach(session -> current.put(session.key, session));
         // ships drawn as straddling without a session; a key with a session is told as the session

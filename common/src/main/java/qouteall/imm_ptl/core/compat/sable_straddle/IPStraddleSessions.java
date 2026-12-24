@@ -136,8 +136,17 @@ final class IPStraddleSessions {
         return IPPortalSimilarity.of(portal);
     }
 
+    static boolean isEmpty() {
+        return SESSIONS.isEmpty();
+    }
+
     static boolean anyOfShip(final UUID shipId) {
-        return SESSIONS.keySet().stream().anyMatch(key -> key.ship().equals(shipId));
+        for (final Key key : SESSIONS.keySet()) {
+            if (key.ship().equals(shipId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

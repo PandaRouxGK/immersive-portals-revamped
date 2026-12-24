@@ -363,10 +363,20 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_setAnchoredClipRegion
         return;
     };
     if packed_handle < 0 {
+        if !regions.is_empty() && info.clip_regions.is_empty() {
+            crate::ipl_ext::IPL_ACTIVE_CLIP_SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        } else if regions.is_empty() && !info.clip_regions.is_empty() {
+            crate::ipl_ext::IPL_ACTIVE_CLIP_SETS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
         info.clip_regions = regions;
     } else if regions.is_empty() {
-        info.image_clip.remove(&unpack(packed_handle));
+        if info.image_clip.remove(&unpack(packed_handle)).is_some() {
+            crate::ipl_ext::IPL_ACTIVE_CLIP_SETS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     } else {
+        if !info.image_clip.contains_key(&unpack(packed_handle)) {
+            crate::ipl_ext::IPL_ACTIVE_CLIP_SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         info.image_clip.insert(unpack(packed_handle), regions);
     }
     sable_data.ipl_anchored_clip_bodies.insert(id);

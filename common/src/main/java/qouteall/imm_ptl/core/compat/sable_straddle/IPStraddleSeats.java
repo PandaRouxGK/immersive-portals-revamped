@@ -146,6 +146,9 @@ public final class IPStraddleSeats {
 
     static void tick(final MinecraftServer server) {
         IPStraddleSessions.forEach(IPStraddleSeats::crossRiders);
+        if (BY_PLAYER.isEmpty()) {
+            return;
+        }
         for (final Proxy proxy : new ArrayList<>(BY_PLAYER.values())) {
             maintain(server, proxy);
         }

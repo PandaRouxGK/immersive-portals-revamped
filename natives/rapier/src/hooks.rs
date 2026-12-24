@@ -161,12 +161,17 @@ impl SablePhysicsHooks {
     /// Contacts are scene-frame points; regions are set per body via
     /// `Java_ipaeronautics_rapier_RapierExt_setClipRegions`.
     fn ipl_clip_contacts(&self, context: &mut ContactModificationContext) {
+        // Fast path: nothing is clipped in this process (no straddling ship): the hook still runs
+        // for every contact manifold, so avoid the scene lock and shape lookups entirely.
+        if crate::ipl_ext::IPL_ACTIVE_CLIP_SETS.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            return;
+        }
         let colliders = context.colliders;
+        let sable_data = self.sable_data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (handle, other) in [(context.collider1, context.collider2), (context.collider2, context.collider1)] {
             let Some(collider) = colliders.get(handle) else {
                 continue;
             };
-            let sable_data = self.sable_data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(level_collider) = collider.shape().as_shape::<LevelCollider>() else {
                 // A rope point tied to a straddling ship, against another body (a ship coming through the other face
                 // of the doorway): its part through the doorway is cut like the ship's, or the ship hits the rope and

@@ -27,6 +27,22 @@ use rapier3d::prelude::{ActiveHooks, RigidBodyHandle};
 
 use crate::scene::{LevelColliderID, PhysicsScene};
 
+/// Number of non-empty clip-region sets across all scenes: a fast path in the contact hook skips
+/// the scene lock and shape lookups when nothing is clipped (no straddling ship).
+pub static IPL_ACTIVE_CLIP_SETS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+/// Number of live portal rims: a fast path in the pair filter skips the rim lock when none exist.
+pub static IPL_RIM_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub fn forget_collider_clip_sets(info: &crate::ActiveLevelColliderInfo) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let sets = usize::from(!info.clip_regions.is_empty()) + info.image_clip.len();
+    if sets > 0 {
+        IPL_ACTIVE_CLIP_SETS.fetch_sub(sets, Relaxed);
+    }
+}
+
 /// Native portal rim: four directly-authored Rapier cuboids, deliberately outside the
 /// aperture. This bypasses Sable's voxel/neighborhood and chunk-octree machinery, which
 /// has block-sized broad-phase cells even when a baked block shape is thin.
@@ -83,6 +99,7 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_createPortalRim<'loca
     rims.insert((scene_handle, id), PortalRim {
         body, exclusions: HashSet::new(), positioned: false, shapes,
     });
+    IPL_RIM_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     id
 }
 
@@ -128,6 +145,7 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_removePortalRim<'loca
     let Some(rim) = IPL_PORTAL_RIMS.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&(scene_handle, rim_id)) else {
         return;
     };
+    IPL_RIM_COUNT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     if scene_handle == 0 {
         forget_rim_shapes(&rim);
         return;
@@ -147,6 +165,9 @@ pub fn purge_scene_rims(scene_handle: jlong, scene: &PhysicsScene) {
         let keys: Vec<(jlong, jint)> = table.keys().filter(|key| key.0 == scene_handle).copied().collect();
         keys.iter().filter_map(|key| table.remove(key)).collect()
     };
+    if !rims.is_empty() {
+        IPL_RIM_COUNT.fetch_sub(rims.len(), std::sync::atomic::Ordering::Relaxed);
+    }
     for rim in rims {
         drop_rim(scene, rim);
     }
@@ -214,6 +235,9 @@ fn next_portal_rim_id() -> jint {
 }
 
 pub fn portal_rim_contact_allowed(context: &PairFilterContext) -> bool {
+    if IPL_RIM_COUNT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return true;
+    }
     let Some(body1) = context.rigid_body1 else { return true; };
     let Some(body2) = context.rigid_body2 else { return true; };
     IPL_PORTAL_RIMS.read().unwrap_or_else(std::sync::PoisonError::into_inner).values().all(|rim| {
@@ -363,9 +387,9 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_setClipRegions<'local
         return; // body already gone — nothing to clip
     };
 
-    info.clip_regions.clear();
+    let mut regions = Vec::with_capacity(values.len() / IPL_CLIP_STRIDE);
     for c in values.chunks_exact(IPL_CLIP_STRIDE) {
-        info.clip_regions.push(IplClipRegion {
+        regions.push(IplClipRegion {
             point: Vec3::new(c[0] as Real, c[1] as Real, c[2] as Real),
             normal: Vec3::new(c[3] as Real, c[4] as Real, c[5] as Real),
             axis_w: Vec3::new(c[6] as Real, c[7] as Real, c[8] as Real),
@@ -377,6 +401,12 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_setClipRegions<'local
             anchor: None,
         });
     }
+    if !regions.is_empty() && info.clip_regions.is_empty() {
+        IPL_ACTIVE_CLIP_SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    } else if regions.is_empty() && !info.clip_regions.is_empty() {
+        IPL_ACTIVE_CLIP_SETS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    info.clip_regions = regions;
     // No success log: straddle sessions re-push regions per tick — an unconditional
     // stderr write here is a server-thread tick cost. The MISS branch above stays.
 }
@@ -652,7 +682,9 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_removeImageCollider<'
         .get_mut(&(body_id as LevelColliderID))
     {
         info.image_colliders.retain(|h| *h != handle);
-        info.image_clip.remove(&handle);
+        if info.image_clip.remove(&handle).is_some() {
+            IPL_ACTIVE_CLIP_SETS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     crate::moving_portals::forget_image(&mut sable_data, handle);
 
@@ -718,8 +750,13 @@ pub extern "system" fn Java_ipaeronautics_rapier_RapierExt_setImageClipRegions<'
         });
     }
     if regions.is_empty() {
-        info.image_clip.remove(&handle);
+        if info.image_clip.remove(&handle).is_some() {
+            IPL_ACTIVE_CLIP_SETS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     } else {
+        if !info.image_clip.contains_key(&handle) {
+            IPL_ACTIVE_CLIP_SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         info.image_clip.insert(handle, regions);
     }
 }
