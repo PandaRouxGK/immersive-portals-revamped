@@ -22,6 +22,7 @@ import org.apache.logging.log4j.Logger;
 import qouteall.imm_ptl.core.CHelper;
 import qouteall.imm_ptl.core.ClientWorldLoader;
 import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.compat.CubismPortalMapping;
 import qouteall.imm_ptl.core.compat.sodium_compatibility.SodiumInterface;
 import qouteall.imm_ptl.core.ducks.IEMinecraftClient;
 import qouteall.imm_ptl.core.miscellaneous.IPVanillaCopy;
@@ -122,6 +123,7 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
             });
             for (var updates : streams.all) updates.onChunkRemoved(chunk);
             
+            CubismPortalMapping.onClientChunkUnloaded(level, chunkPos.x(), chunkPos.z());
             O_O.postClientChunkUnloadEvent(chunk);
             this.level.unload(chunk);
             SodiumInterface.invoker.onClientChunkUnloaded(level, chunkPos.x(), chunkPos.z());
@@ -222,6 +224,7 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
         this.level.onChunkLoaded(new ChunkPos(x, z));
         IPSableClientPlotChunks.onChunkLoaded(this.level, worldChunk);
         O_O.postClientChunkLoadEvent(worldChunk);
+        CubismPortalMapping.onClientChunkPacket(level, x, z);
         SodiumInterface.invoker.onClientChunkLoaded(level, x, z);
         clientChunkLoadSignal.emit(worldChunk);
         
@@ -273,12 +276,14 @@ public class ImmPtlClientChunkMap extends ClientChunkCache {
     
     @Override
     public void updateViewCenter(int x, int z) {
-        // do nothing
+        // do nothing for this map, but Cubism's seam renderer needs the center
+        CubismPortalMapping.onClientViewCenter(x, z);
     }
     
     @Override
     public void updateViewRadius(int r) {
-        // do nothing
+        // do nothing for this map, but Cubism's seam renderer needs the radius
+        CubismPortalMapping.onClientViewRadius(r);
     }
     
     @Override

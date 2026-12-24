@@ -25,6 +25,8 @@ import qouteall.imm_ptl.core.ducks.IEChunkMap;
 import qouteall.imm_ptl.core.mixin.common.chunk_sync.IEServerCommonPacketListenerImpl;
 import qouteall.imm_ptl.core.network.PacketRedirection;
 import qouteall.q_misc_util.my_util.IntBox;
+import qouteall.imm_ptl.core.McHelper;
+import qouteall.imm_ptl.core.compat.CubismPortalMapping;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -238,9 +240,60 @@ public class ImmPtlChunkTracking {
                 });
             });
         }
-    }
-    
-    private static void purge(
+
+		// Immersive Portals replaces Cubism's seam chunk tracking on the chunk map. Add the chunks of the
+		// neighbor faces that the player sees across the seams of the cube.
+		ServerLevel playerWorld = (ServerLevel) player.level();
+		long[] seamChunks = CubismPortalMapping.collectSeamChunks(
+			player, McHelper.getPlayerLoadDistance(player) + 1
+		);
+		if (seamChunks.length > 0) {
+			ResourceKey<Level> dimension = playerWorld.dimension();
+			var chunkRecordMap = getDimChunkWatchRecords(dimension);
+			ImmPtlChunkTickets ticketInfo = ImmPtlChunkTickets.get(playerWorld);
+			playerInfo.visibleDimensions.add(dimension);
+
+			for (int i = 0; i + 1 < seamChunks.length; i += 2) {
+				long chunkPos = seamChunks[i];
+				int distanceToSource = (int) seamChunks[i + 1];
+				var records =
+					chunkRecordMap.computeIfAbsent(chunkPos, k -> new Object2ObjectOpenHashMap<>());
+
+				ticketInfo.markForLoading(chunkPos, distanceToSource, generationCounter);
+
+				records.compute(player, (k, record) -> {
+					if (record == null) {
+						PlayerWatchRecord newRecord = new PlayerWatchRecord(
+							player, dimension, chunkPos, generationCounter, distanceToSource,
+							false, false
+						);
+						playerInfo.markPendingLoading(newRecord);
+						playerInfo.loadedChunks++;
+						return newRecord;
+					}
+					if (record.lastWatchGeneration == generationCounter) {
+						if (distanceToSource < record.distanceToSource) {
+							record.distanceToSource = distanceToSource;
+							playerInfo.markPendingLoading(record);
+						}
+					}
+					else {
+						playerInfo.loadedChunks++;
+						if (distanceToSource < record.distanceToSource) {
+							record.distanceToSource = distanceToSource;
+							playerInfo.markPendingLoading(record);
+						}
+						record.distanceToSource = distanceToSource;
+						record.lastWatchGeneration = generationCounter;
+						record.isBoundary = false;
+					}
+					return record;
+				});
+			}
+		}
+	}
+	
+	private static void purge(
         MinecraftServer server,
         Object2ObjectOpenHashMap<ResourceKey<Level>, LongOpenHashSet> additionalLoadedChunks
     ) {

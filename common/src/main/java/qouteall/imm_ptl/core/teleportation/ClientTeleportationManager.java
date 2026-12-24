@@ -510,6 +510,10 @@ public class ClientTeleportationManager {
         
         
         client.level = toWorld;
+        // Cubism follows the level itself here: Immersive Portals skips Minecraft.updateLevelInEngines, so the
+        // Fabric client level event does not fire and Cubism's seam layout and seam meshes stay those of the old
+        // dimension.
+        qouteall.imm_ptl.core.compat.CubismPortalMapping.onClientLevelChanged(toWorld);
         ((IEMinecraftClient) client).ip_setWorldRenderer(
             ClientWorldLoader.getWorldRenderer(toDimension)
         );
