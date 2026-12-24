@@ -307,7 +307,13 @@ public class ServerTeleportationManager {
         // Mounted players are validated like everyone else. Upstream skipped every check for a player
         // with a vehicle, which let a client teleport through any portal from anywhere
         // (fix from the 26.3 port by CaseBacon, rules in TeleportRequestCheck).
-        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isOnSableShip(player)) {
+        // Only a player riding a Sable ship (a seat or a plot-space vehicle) is left to the ship traversal: the
+        // ship carries its riders (IPStraddleSeats, IPShipRiderCarry) and IP's own teleport would pull the seat out
+        // of the ship. A player merely standing on a ship's hull crosses through the portal like anyone else: a
+        // straddling ship leaves standing players to walk through on their own (IPShipRiderCarry.capture), and a
+        // ship parked at a portal carries nobody; a one-step ship crossing still captures whoever is in its hull
+        // when it crosses.
+        if (qouteall.imm_ptl.core.compat.sable_integration.IPSableCompatHelper.isRidingOnShip(player)) {
             return "on a Sable ship (the ship carries its riders and deck through portals)";
         }
         boolean posFinite = Double.isFinite(posBefore.x) && Double.isFinite(posBefore.y) && Double.isFinite(posBefore.z);
