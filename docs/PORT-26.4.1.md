@@ -33,15 +33,21 @@ This is not a one-night patch.
 
 ## One-step fallback with client-side visual continuity
 
-### Today's behaviour
+### Current behaviour (velocity + arrival fix: done)
 
-`IPShipPortalTraversalImpl` scans every 4 ticks and moves a whole ship once its hull centre was in front of the portal and moved into it. The move is serialize-remove-reload into a free plot in the destination. The arrival pose is pushed `halfExtent + 2` blocks past the exit plane, and `IPSableBridge.moveThroughPortal` is called without a velocity, so `stopOnArrival` sets linear and angular velocity to zero. The ship is then suppressed until it leaves the portal. There is no straddle session and no far-half copy.
+`IPShipPortalTraversalImpl` scans every 4 ticks and moves a whole ship once its hull centre was in front of the portal and moved into it. The move is serialize-remove-reload into a free plot in the destination. There is no straddle session and no far-half copy.
+
+The velocity and arrival part of the fallback is now done. Before the move, `captureVelocity` reads the ship body linear and angular velocity (with `latestLinearVelocity`/`latestAngularVelocity` as fallback). `IPPortalSimilarity.of(portal)` maps linear velocity as a displacement (`mapDisplacement`) and angular velocity as a direction (`mapDirection`). `IPSableBridge.moveThroughPortal` receives this `Velocity` and sets it on the arrived ship body (and on the sub-level latest fields) instead of calling `stopOnArrival`; riders get the mapped velocity. The arrival pose is pushed along the exit content direction only by the hull's real extent in that direction plus a 1.1-block margin, then the existing `IPShipArrivalClearance` search handles terrain, portal and ship clearance and picks the final position. No `halfExtent + 2` push is used.
+
+Riders of captured vehicles (player and villager) are now moved individually and remounted on the next tick: the old path teleported the vehicle with `teleportVehicleAcrossDimensions` but skipped its passengers as a "moved unit", so the passengers were left behind; the remount wait was also 10 ticks, which let a fast ship leave its riders behind. The carried velocity is kept on the arrived body.
+
+The observer visual transition is **not done** and was not touched.
 
 ### Cost to make one-step look continuous
 
 The render-side straddle code (cut plane, terrain/block-entity clipping, far-half entities, `IPStraddleClientSessions`, `IPStraddleHandoffLatch`) already exists and was tested with real sessions. A visual transition can reuse much of it, but it needs new glue because the latch currently only activates after a real straddle session ended in a hand-off.
 
-- **Minimal server fixes first: 4–8 h.** Carry the ship's velocity through `moveThroughPortal` instead of calling `stopOnArrival`; call `IPShipThroughPortalSync.onShipArrived` and `resendLastPose` at the one-step arrival; send viewers the portal, entry/arrival pose and a short transition duration.
+- **Server fixes first: 4–8 h** (velocity carry + arrival placement now done; still open for visual continuity): call `IPShipThroughPortalSync.onShipArrived` and `resendLastPose` at the one-step arrival; send viewers the portal, entry/arrival pose and a short transition duration.
 - **Observer visual transition: 12–20 h.** Add a client-only transition record (no server physics session): hold the old client copy, reuse the existing cut/far-half renderer to draw it sliding through the portal, and link it to the new destination copy with the handoff latch and mapped snapshots. Handle same-dimension portals, scaled portals, multiple viewers, disconnect/rejoin and duplicate-copy cleanup.
 - **Rider camera and controls: +8–16 h.** The player on the ship still changes dimension with the server ship; hiding that transition for the rider needs a client camera/view hold through the portal and careful input and seat handling.
 - **Testing/polish: 4–8 h** for observers, more with riders.
@@ -53,7 +59,7 @@ The render-side straddle code (cut plane, terrain/block-entity clipping, far-hal
 - A ship truly present in both dimensions at once, with real collision, seats, block interaction or Create contraptions on the far half.
 - Continuous physics on the far half: standing on it, mining or placing blocks there, pushing entities or terrain, stopping mid-portal, or a ship assembled already spanning the plane.
 - Portals mounted on a crossing ship, scaled ships through the transition, and interactions between two ships on opposite sides.
-- The server move still jumps the whole ship at one instant and brings it to rest on arrival. A visual ghost can hide the jump for a viewer, but it can desync under lag, high speed or a slow client, and it can never make the far half real.
+- The server move still jumps the whole ship at one instant (velocity is now carried, but the pose change is still instantaneous). A visual ghost can hide the jump for a viewer, but it can desync under lag, high speed or a slow client, and it can never make the far half real.
 
 ## Recommendation for Killian
 
@@ -61,9 +67,18 @@ The render-side straddle code (cut plane, terrain/block-entity clipping, far-hal
 
 - The default is already safe: `sessionOnly` stays OFF, the backend stays inactive, and stock Sable whole-ship crossings work.
 - Rapier costs **24–40 h minimum** for a basic 26.4.1 port, with JNI and Sable API risk, and does not replace the fallback anyway. It is only worth starting if true far-half physics is a product requirement, and then it should be its own milestone with a real test window.
-- If more polish is wanted, do it in two steps: first the **4–8 h** velocity + arrival-sync fix; then, only if observers complain, the **16–28 h** observer visual transition. Riders' continuous camera costs more (up to 28–48 h total) and still gives no real straddling.
+- The **4–8 h** velocity + arrival fix is done on `port/26.4.1`. If observers complain, the next step is the **16–28 h** observer visual transition; riders' continuous camera costs more (up to 28–48 h total) and still gives no real straddling. The observer visual transition is not done.
 
-Costs at a glance: keep current fallback **0 h**; make one-step arrive smoothly with velocity **4–8 h**; mask the jump for observers **16–28 h**; mask it for riders **28–48 h**; real Rapier straddle **24–40 h** basic, **35–55 h** full parity.
+Costs at a glance: keep current fallback **0 h**; make one-step arrive smoothly with velocity **4–8 h (done)**; mask the jump for observers **16–28 h (not done)**; mask it for riders **28–48 h**; real Rapier straddle **24–40 h** basic, **35–55 h** full parity.
+
+## Test results (2026-12-24, dedicated server + client, ports 25998/25999)
+
+Test ship `57aad84e-b73e-4c7e-a9c0-6a9e42557daf` crossed overworld -> nether through a portal at `(26,79.5,-35.5)` with player and villager mounted on tracked seats. Body velocity was read before the move and right after arrival (`ipstravelocity`), and positions/riders/ships with `ipstracheck` and `ipstraships`.
+
+- **Slow entry (horizontal target 1 m/s toward -z):** before `linear=(0, -0.548, -0.9955) m/s` (the vertical part is gravity in the test tick); right after arrival horizontal `z=-0.9911 m/s`, speed including fall `1.476 m/s`; 0.25 s later horizontal `z=-0.9734 m/s`, still moving -z. Ship target arrived at `z=-42.2409` (6.74 blocks past the destination portal plane; hull clear of the portal box by about 2.15 blocks); the standard clearance search moved it 1 block along `-z` and found no terrain/portal overlap. Player `vehicle=armor_stand#338`, villager `vehicle=armor_stand#339`; both stayed mounted after the ship settled on the floor.
+- **Fast entry (horizontal target 10 m/s toward -z):** before `linear=(0, -0.548, -9.955) m/s`; right after arrival `linear=(0, -1.094, -9.9105) m/s`, speed `9.9707 m/s`, still moving -z. Ship moved from `z=-42.69` to `z=-43.19` in the first sample, then hit the destination floor and stopped after about 0.9 block of travel (test fixture floor; the portal itself did not brake it). Arrival target `z=-42.6903` (7.19 blocks past the plane, same clearance rule). Player `vehicle=armor_stand#340`, villager `vehicle=armor_stand#341`; both stayed mounted after the landing.
+- **No lost/duplicate ship:** destination nether had `shipsInLevel=1` with the same UUID; overworld had `shipsInLevel=0`; no second ship appeared.
+- **Not done:** observer visual transition was not implemented and not tested. The test ship's vertical fall component comes from the fixture (ship drops ~2 blocks to the nether floor); horizontal speed and direction are the meaningful measured values.
 
 ## Open test-harness item
 

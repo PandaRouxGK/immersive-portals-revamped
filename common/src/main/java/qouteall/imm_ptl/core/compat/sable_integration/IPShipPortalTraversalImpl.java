@@ -43,6 +43,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 import org.slf4j.Logger;
+import qouteall.imm_ptl.core.compat.sable_straddle.IPPortalSimilarity;
 import qouteall.imm_ptl.core.compat.sable_straddle.IPStraddle;
 import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.imm_ptl.core.portal.nether_portal.BreakablePortalEntity;
@@ -82,6 +83,8 @@ public final class IPShipPortalTraversalImpl {
     private static final double KEEP_OUT_MARGIN = 32.0;
     /** Speed [m/s] a ship whose crossing was refused is given away from the portal. */
     private static final double REFUSED_PUSH_BACK_SPEED = 1.0;
+    /** How far beyond the destination portal box the hull starts on arrival, before the clearance search. */
+    private static final double ARRIVAL_PLANE_MARGIN = 1.1;
     private static final long TICK_FAILURE_LOG_INTERVAL = 6000;
     /** Per part of the ship tick that failed: the tick last logged, the failures since. */
     private static final Map<String, long[]> TICK_FAILURES = new HashMap<>();
@@ -349,16 +352,23 @@ public final class IPShipPortalTraversalImpl {
             }
         }
         IPShipPortalAnchors.shatterCarriedPortals(shipId, "its ship is going through a portal");
-        Vec3 destPos = portal.transformPoint(toVec3(sub));
+        Vec3 srcPos = toVec3(sub);
+        IPPortalSimilarity mapping = IPPortalSimilarity.of(portal);
+        Vec3 destPos = mapping.mapPoint(srcPos);
         Quaterniond rotation = portalRotation(portal);
         Vec3 outDir = portal.getContentDirection().normalize();
         // the ship as it will be on the far side: its size times the portal's scale
-        AABB arrivalHull = scaledAbout(IPSableBridge.worldAabb(sub), toVec3(sub), sizeFactor);
+        AABB arrivalHull = scaledAbout(IPSableBridge.worldAabb(sub), srcPos, sizeFactor);
+        // the ship's speed in its own world and as it will be in the destination: linear is displaced (and scaled),
+        // angular is only turned
+        IPSableBridge.Velocity carried = captureVelocity(sub, mapping, shipId);
+        Vec3 carriedLinear = carried == null ? Vec3.ZERO : toVec3(carried.linear());
+        Vec3 carriedAngular = carried == null ? Vec3.ZERO : toVec3(carried.angular());
 
         try {
-            // push the hull fully out of the portal plane on the far side
-            double halfExtent = 0.5 * Math.max(arrivalHull.getXsize(), Math.max(arrivalHull.getYsize(), arrivalHull.getZsize()));
-            destPos = destPos.add(outDir.scale(halfExtent + 2.0));
+            // start with the hull fully past the destination portal box along its content direction: only the
+            // hull's real extent along that direction, not the largest side of its box
+            destPos = clearOfDestinationPortal(destPos, srcPos, arrivalHull, rotation, outDir, portal);
         } catch (Throwable ignored) {
         }
 
@@ -383,17 +393,19 @@ public final class IPShipPortalTraversalImpl {
         }
 
         LOGGER.info(
-            "[IPShipPortal] ship {} entered portal in {} -> {} at {}{}",
+            "[IPShipPortal] ship {} entered portal in {} -> {} at {}{} carrying linear velocity {} m/s, angular velocity {} rad/s",
             shipId,
             level.dimension().identifier(),
             destLevel.dimension().identifier(),
             destPos,
-            rotation == null ? "" : " (turned)"
+            rotation == null ? "" : " (turned)",
+            carriedLinear,
+            carriedAngular
         );
         LAST_MOVE_TICK.put(shipId, tick);
         SUPPRESSED_UNTIL_CLEAR.add(shipId);
         LAST_HULL_CENTER.remove(shipId);
-        IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation);
+        IPSableBridge.Moved moved = IPSableBridge.moveThroughPortal(sub, level, destLevel, destPos, rotation, carried);
         if (moved == null) {
             LOGGER.warn("[IPShipPortal] move failed for ship {} (see above)", shipId);
         } else {
@@ -513,6 +525,67 @@ public final class IPShipPortalTraversalImpl {
     }
 
     /**
+     * Captures the ship's velocity and maps it through {@code portal}: linear velocity as a displacement (scaled by
+     * the portal), angular velocity as a direction (turned only). Returns null when no velocity can be read.
+     */
+    private static IPSableBridge.@Nullable Velocity captureVelocity(ServerSubLevel sub, IPPortalSimilarity mapping, UUID shipId) {
+        Vector3d linear = new Vector3d();
+        Vector3d angular = new Vector3d();
+        try {
+            RigidBodyHandle body = RigidBodyHandle.of(sub);
+            if (body != null) {
+                body.getLinearVelocity(linear);
+                body.getAngularVelocity(angular);
+            } else {
+                linear.set(sub.latestLinearVelocity);
+                angular.set(sub.latestAngularVelocity);
+            }
+        } catch (Throwable e) {
+            try {
+                linear.set(sub.latestLinearVelocity);
+                angular.set(sub.latestAngularVelocity);
+            } catch (Throwable ignored) {
+                LOGGER.warn("[IPShipPortal] could not read the velocity of ship {}: {}", shipId, e.toString());
+                return null;
+            }
+        }
+        Vec3 mappedLinear = mapping.mapDisplacement(toVec3(linear));
+        Vec3 mappedAngular = mapping.mapDirection(toVec3(angular));
+        return new IPSableBridge.Velocity(
+            new Vector3d(mappedLinear.x, mappedLinear.y, mappedLinear.z),
+            new Vector3d(mappedAngular.x, mappedAngular.y, mappedAngular.z)
+        );
+    }
+
+    /**
+     * Pushes {@code destPos} along {@code outDir} just enough that the mapped hull clears the destination portal's
+     * plane and keep-out margin: the hull's real extent along {@code outDir}, not its largest side. If the hull is
+     * already past the portal, returns {@code destPos} unchanged.
+     */
+    private static Vec3 clearOfDestinationPortal(
+        Vec3 destPos, Vec3 srcPos, AABB arrivalHull, @Nullable Quaterniond rotation, Vec3 outDir, Portal portal
+    ) {
+        double hullMin = Double.POSITIVE_INFINITY;
+        Vector3d corner = new Vector3d();
+        for (int i = 0; i < 8; i++) {
+            corner.set(
+                ((i & 1) == 0 ? arrivalHull.minX : arrivalHull.maxX) - srcPos.x,
+                ((i & 2) == 0 ? arrivalHull.minY : arrivalHull.maxY) - srcPos.y,
+                ((i & 4) == 0 ? arrivalHull.minZ : arrivalHull.maxZ) - srcPos.z
+            );
+            if (rotation != null) {
+                rotation.transform(corner);
+            }
+            hullMin = Math.min(hullMin, corner.x * outDir.x + corner.y * outDir.y + corner.z * outDir.z);
+        }
+        // the destination portal plane sits at the destination position; a small part of the portal box may extend
+        // beyond it, covered by the margin
+        double planeOffset = portal.getDestPos().x * outDir.x + portal.getDestPos().y * outDir.y + portal.getDestPos().z * outDir.z;
+        double need = planeOffset + ARRIVAL_PLANE_MARGIN - ((destPos.x * outDir.x + destPos.y * outDir.y + destPos.z * outDir.z) + hullMin);
+        return need > 1.0E-4 ? destPos.add(outDir.scale(need)) : destPos;
+    }
+
+    /**
      * Refused crossing: removes the ship's velocity into the portal and gives it a small push back out, so it
      * does not drift through the frame in its own dimension.
      */
@@ -578,6 +651,10 @@ public final class IPShipPortalTraversalImpl {
     private static Vec3 toVec3(ServerSubLevel sub) {
         Vector3d pos = sub.logicalPose().position();
         return new Vec3(pos.x(), pos.y(), pos.z());
+    }
+
+    private static Vec3 toVec3(Vector3dc v) {
+        return new Vec3(v.x(), v.y(), v.z());
     }
 
     /**

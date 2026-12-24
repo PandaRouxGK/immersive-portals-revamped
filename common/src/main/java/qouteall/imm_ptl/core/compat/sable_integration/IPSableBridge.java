@@ -257,6 +257,8 @@ public final class IPSableBridge {
     }
 
     private static void setVelocity(ServerSubLevel sub, Velocity velocity) {
+        sub.latestLinearVelocity.set(velocity.linear());
+        sub.latestAngularVelocity.set(velocity.angular());
         try {
             RigidBodyHandle body = RigidBodyHandle.of(sub);
             if (body == null) {

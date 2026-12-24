@@ -252,7 +252,8 @@ public final class IPShipRiderCarry {
         for (MountLink link : captured.mounts()) {
             if (!replay.movedAsUnit.contains(link.vehicle()) && replay.moved.containsKey(link.passenger()) && replay.moved.containsKey(link.vehicle())) {
                 synchronized (PENDING_REMOUNTS) {
-                    PENDING_REMOUNTS.add(new PendingRemount(link.passenger(), link.vehicle(), dstLevel.dimension(), REMOUNT_DELAY_TICKS, REMOUNT_ATTEMPTS));
+                    // mount at once: a fast ship must not leave its riders behind while they wait
+                    PENDING_REMOUNTS.add(new PendingRemount(link.passenger(), link.vehicle(), dstLevel.dimension(), 1, REMOUNT_ATTEMPTS));
                 }
 
                 queuedRemounts++;
@@ -366,10 +367,21 @@ public final class IPShipRiderCarry {
 
             Vec3 target = this.targetFor(binding, entity, vehicleId);
             if (this.vehicles.contains(binding.uuid()) && !entity.getPassengers().isEmpty()) {
+                boolean passengersCaptured = false;
+                for (Entity passenger : entity.getPassengers()) {
+                    if (this.passengerToVehicle.containsKey(passenger.getUUID())) {
+                        passengersCaptured = true;
+                        break;
+                    }
+                }
+
                 Entity unit = ServerTeleportationManager.of(this.dstLevel.getServer()).teleportVehicleAcrossDimensions(entity, this.dstLevel.dimension(), target);
                 if (unit != null) {
-                    this.movedAsUnit.add(binding.uuid());
                     this.moved.put(binding.uuid(), unit);
+                    if (!passengersCaptured) {
+                        this.movedAsUnit.add(binding.uuid());
+                    }
+
                     return;
                 }
 
