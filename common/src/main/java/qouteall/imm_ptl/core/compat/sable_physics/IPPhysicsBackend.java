@@ -13,6 +13,13 @@ public final class IPPhysicsBackend {
      * Test/dev switch: run server straddle sessions without the native Rapier extension (no image colliders,
      * clip regions or portal rims). Sessions, sync, hand-off decisions and seats stay real; the ship does not
      * collide with the destination world. Off by default on 26.4.1.
+     * <p>
+     * Why off is the safest default for a live server: with the native backend missing, this switch removes the
+     * far half's collision with the destination and the source clip behind the portal. That is useful to validate
+     * seats and rendering, but a real ship needs collision. The default keeps stock Sable whole-ship crossings with
+     * real physics. In that mode a ship assembled already spanning the portal plane is not detected (its hull
+     * centre must be on the entry side before it moves in): place a ship wholly on one side before moving it
+     * through, and enable this switch only for controlled tests.
      */
     public static final String SESSION_ONLY_PROPERTY = "ip_aeronautics.straddle.sessionOnly";
 
