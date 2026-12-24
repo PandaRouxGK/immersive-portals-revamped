@@ -41,6 +41,8 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 public class ImmPtlChunkTracking {
+    // Distance (blocks) under which the portal the player is about to cross preloads its destination
+    private static final double PORTAL_PRELOAD_RANGE = 32.0;
     
     private static final Logger LOGGER = LogUtils.getLogger();
     
@@ -192,15 +194,26 @@ public class ImmPtlChunkTracking {
                 && portal.getDestDim() != player.level().dimension(),
             PerformanceLevel.getVisiblePortalRangeChunks(playerInfo.performanceLevel), 256
         );
+        // Only the portal the player is about to cross. Preloading the full view distance and the cube
+        // seams for every visible portal loads the destination of far portals too; after crossing, those
+        // far destinations leave the visible portal range and their chunks unload, then load again on the
+        // next crossing, which looks like the dimension reloading.
+        Portal preloadPortal = null;
+        double nearestPortalDistance = Double.MAX_VALUE;
         for (Portal portal : crossDimensionPortals) {
-            ResourceKey<Level> destDim = portal.getDestDim();
-            if (server.getLevel(destDim) == null) {
-                continue;
+            double distance = portal.getDistanceToNearestPointInPortal(player.position());
+            if (distance <= PORTAL_PRELOAD_RANGE && distance < nearestPortalDistance
+                && server.getLevel(portal.getDestDim()) != null
+            ) {
+                nearestPortalDistance = distance;
+                preloadPortal = portal;
             }
-            Vec3 mapped = portal.transformPoint(player.position());
+        }
+        if (preloadPortal != null) {
+            Vec3 mapped = preloadPortal.transformPoint(player.position());
             chunkLoaders.add(new ChunkLoader(
                 new DimensionalChunkPos(
-                    destDim,
+                    preloadPortal.getDestDim(),
                     new ChunkPos(Mth.floor(mapped.x) >> 4, Mth.floor(mapped.z) >> 4)
                 ),
                 playerLoadDistance
@@ -280,15 +293,14 @@ public class ImmPtlChunkTracking {
 		// The destination cube has seams too. Load its neighbor-face chunks through the portal while the
 		// player still sees it, so that crossing keeps the chunks already sent instead of streaming the
 		// whole destination cube afterwards (which looks like the world reloads).
-		for (Portal portal : crossDimensionPortals) {
-			ServerLevel destWorld = server.getLevel(portal.getDestDim());
-			if (destWorld == null) {
-				continue;
+		if (preloadPortal != null) {
+			ServerLevel destWorld = server.getLevel(preloadPortal.getDestDim());
+			if (destWorld != null) {
+				addCubismSeamChunks(
+					player, playerInfo, destWorld,
+					preloadPortal.transformPoint(player.position()), seamViewDistance
+				);
 			}
-			addCubismSeamChunks(
-				player, playerInfo, destWorld,
-				portal.transformPoint(player.position()), seamViewDistance
-			);
 		}
 	}
 
