@@ -14,7 +14,8 @@
     "MixinSableTracking_EntityRespawn",
     "IPSubLevelTrackingSystemAccessor",
     "MixinEntity_SeatProxyRider",
-    "MixinEntitySubLevelRotationHelper_SeatProxy"
+    "MixinEntitySubLevelRotationHelper_SeatProxy",
+    "MixinSableRapier3D_LoadLibrary"
   ],
   "client": [
     "IPMinecraftLevelRendererAccessor",

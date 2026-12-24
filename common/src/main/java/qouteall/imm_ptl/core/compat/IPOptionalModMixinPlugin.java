@@ -7,6 +7,7 @@ package qouteall.imm_ptl.core.compat;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import qouteall.imm_ptl.core.compat.sable_physics.IPSableBackendVersion;
 import qouteall.imm_ptl.core.platform_specific.EarlyPlatformCheck;
 
 import java.util.List;
@@ -44,6 +45,19 @@ public class IPOptionalModMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         for (Map.Entry<String, String> entry : MOD_BY_MIXIN_PACKAGE.entrySet()) {
             if (mixinClassName.startsWith(entry.getKey()) && !isLoaded(entry.getValue())) {
+                return false;
+            }
+        }
+        // Our mixins on Sable's Rapier classes target natives of one exact Sable version (JNI matches names, not
+        // signatures): skip them for any other Sable, so Sable's own library runs untouched.
+        if (mixinClassName.startsWith("qouteall.imm_ptl.core.compat.mixin_sable.MixinSableRapier")
+            && !IPSableBackendVersion.isSupported()) {
+            return false;
+        }
+        if (mixinClassName.startsWith("qouteall.imm_ptl.core.compat.mixin_sable.MixinSablePhysicsSystem_FusedStep")
+            || mixinClassName.startsWith("qouteall.imm_ptl.core.compat.mixin_sable.MixinSableServerContainer_FusedTick")
+            || mixinClassName.startsWith("qouteall.imm_ptl.core.compat.mixin_sable.MixinSableRapierBakery_LevelBound")) {
+            if (!IPSableBackendVersion.isSupported()) {
                 return false;
             }
         }

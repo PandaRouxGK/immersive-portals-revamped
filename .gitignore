@@ -52,3 +52,9 @@ errors.compact.txt
 run/
 build/
 .gradle/
+
+# ipa_rapier natives: build tree, cargo cache, and the built libraries (scripts/build-natives.sh)
+/natives/target/
+/natives/.cargo-cache/
+/common/src/main/resources/natives/ipa_rapier/ipa_rapier_*
+/common/src/main/resources/natives/ipa_rapier/SOURCE-HASH

@@ -79,11 +79,72 @@ tasks.named('compileJava', JavaCompile) {
     source(project(':common').sourceSets.main.allJava)
 }
 
+// Seamless ship crossings: the ipa_rapier library (natives/) stays under Sable's PolyForm Shield licence, the same
+// text as META-INF/LICENSE; Sable's own Java classes drive it. Its native libraries are built by
+// scripts/build-natives.sh into common/src/main/resources/natives/ipa_rapier; a jar without all six falls back to
+// Sable's stock physics on the missing platforms, so the build refuses to package one unless -PallowMissingNatives
+// is given.
+def ipaRapierNatives = ['x86_64_linux.so', 'aarch64_linux.so', 'x86_64_macos.dylib', 'aarch64_macos.dylib',
+                        'x86_64_windows.dll', 'aarch64_windows.dll'].collect { "common/src/main/resources/natives/ipa_rapier/ipa_rapier_$it" }
+tasks.named('processResources', ProcessResources) {
+    dependsOn('checkNativesSource')
+    doFirst {
+        def missing = ipaRapierNatives.findAll { !rootProject.file(it).exists() }
+        if (!missing.isEmpty()) {
+            if (project.hasProperty('allowMissingNatives')) {
+                logger.warn("ipa_rapier natives missing (stock Sable physics there): ${missing}")
+            } else {
+                throw new GradleException("ipa_rapier natives missing: ${missing}. Run scripts/build-natives.sh, or build with -PallowMissingNatives")
+            }
+        }
+    }
+}
+
 tasks.named('processResources', ProcessResources) {
     from(project(':common').sourceSets.main.resources)
     inputs.property 'version', project.version
     filesMatching('fabric.mod.json') {
         expand 'version': project.version
+    }
+}
+
+// Natives tied to their source: scripts/build-natives.sh writes, next to the libraries, SOURCE-HASH with one line per
+// library it built, "<source hash>  <library>", the source hash being scripts/natives-hash.sh's (a sha256 over every
+// tracked file of natives/, path and contents, as they are in the working tree). The build refuses a library whose line
+// is missing or names another hash: natives/ changed and build-natives.sh was not run, so the jar would ship the old
+// physics. -PallowStaleNatives packages them anyway.
+def nativesSourceHash = {
+    def git = ['git', 'ls-files', '-z', 'natives'].execute(null, rootProject.projectDir)
+    def listing = git.inputStream.text
+    if (git.waitFor() != 0) return null
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    listing.split('\u0000').findAll { it }.sort().each { path ->
+        def fileHash = java.security.MessageDigest.getInstance('SHA-256').digest(rootProject.file(path).bytes).encodeHex().toString()
+        digest.update("${fileHash}  ${path}\n".getBytes('UTF-8'))
+    }
+    digest.digest().encodeHex().toString()
+}
+tasks.register('checkNativesSource') {
+    outputs.upToDateWhen { false }
+    doLast {
+        def present = ipaRapierNatives.findAll { rootProject.file(it).exists() }
+        if (present.isEmpty()) return
+        def expected = nativesSourceHash()
+        if (expected == null) {
+            logger.warn('not a git checkout: the natives are not checked against natives/')
+            return
+        }
+        def stampFile = rootProject.file('common/src/main/resources/natives/ipa_rapier/SOURCE-HASH')
+        def stamped = stampFile.exists() ? stampFile.readLines().findAll { it.trim() }.collectEntries {
+            def (hash, name) = it.split(/\s+/, 2); [(name): hash] } : [:]
+        def stale = present.collect { rootProject.file(it).name }.findAll { stamped[it] != expected }
+        if (stale.isEmpty()) return
+        def message = "ipa_rapier natives not built from the natives/ in this checkout: ${stale}. Run scripts/build-natives.sh"
+        if (project.hasProperty('allowStaleNatives')) {
+            logger.warn("${message} (-PallowStaleNatives: packaged anyway)")
+        } else {
+            throw new GradleException("${message}, or build with -PallowStaleNatives")
+        }
     }
 }
 

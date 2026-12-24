@@ -12,7 +12,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NATIVES=$ROOT/natives
-OUT=$ROOT/src/main/resources/natives/ipa_rapier
+OUT=$ROOT/common/src/main/resources/natives/ipa_rapier
 RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$NATIVES/rust-toolchain.toml")
 ZIG_IMAGE=ipa-build-zigbuild
 XWIN_IMAGE=ipa-build-xwin
