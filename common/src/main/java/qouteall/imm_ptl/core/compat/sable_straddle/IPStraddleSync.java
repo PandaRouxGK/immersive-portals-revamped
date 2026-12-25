@@ -39,6 +39,8 @@ final class IPStraddleSync {
     }
     /** Sessions closed by a hand-off since the last sync (the client keeps drawing them until the ship arrives). */
     private static final Set<IPStraddleSessions.Key> HANDED_OFF = new HashSet<>();
+    /** The dimension each player was in at their last sync. */
+    private static final Map<UUID, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>> LAST_DIM = new HashMap<>();
 
     private IPStraddleSync() {
     }
@@ -46,6 +48,7 @@ final class IPStraddleSync {
     static void reset() {
         KNOWN.clear();
         HANDED_OFF.clear();
+        LAST_DIM.clear();
     }
 
     static void markHandedOff(final IPStraddleSessions.Key key) {
@@ -75,6 +78,12 @@ final class IPStraddleSync {
         for (final ServerPlayer player : server.getPlayerList().getPlayers()) {
             online.add(player.getUUID());
             final Map<IPStraddleSessions.Key, Told> known = KNOWN.computeIfAbsent(player.getUUID(), id -> new HashMap<>());
+            // The client clears its session cache when it changes level (dimension change, portal crossing).
+            // Tell it every active session again, or it would never cut the ship nor draw its far half here.
+            final net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension = player.level().dimension();
+            if (!dimension.equals(LAST_DIM.put(player.getUUID(), dimension))) {
+                known.clear();
+            }
             for (final IPStraddleSessions.Session session : current.values()) {
                 final Told now = new Told(session.serial, session.version);
                 if (!now.equals(known.get(session.key))) {
@@ -103,6 +112,7 @@ final class IPStraddleSync {
         }
 
         KNOWN.keySet().retainAll(online);
+        LAST_DIM.keySet().retainAll(online);
         HANDED_OFF.clear();
     }
 
