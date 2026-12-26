@@ -74,6 +74,11 @@ public class IPModEntryClient implements ClientModInitializer {
     public void onInitializeClient() {
         registerFabricClientNetworking();
 
+        if (FabricLoader.getInstance().isModLoaded("sable")) {
+            net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client ->
+                qouteall.imm_ptl.core.compat.sable_integration.IPSablePortalSync.tickPortalSideWorlds());
+        }
+
         // Immersive Portals Revamped: keep the per-level portal index in step with loaded portals (IPPortalIndex)
         ClientEntityEvents.ENTITY_LOAD.register((entity, level) ->
             qouteall.imm_ptl.core.collision.IPPortalIndex.onEntityJoinLevel(level, entity));
